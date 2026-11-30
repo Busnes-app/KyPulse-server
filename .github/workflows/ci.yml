@@ -159,7 +159,7 @@ jobs:
 
   go:
     name: Go build, vet & tests (SQLite)
-    needs: [sqlite, sqlite-fips, fuzz]
+    needs: [sqlite, sqlite-fips, fuzz, postgres, web, browser, security, smoke, docker]
     if: (always()) && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
