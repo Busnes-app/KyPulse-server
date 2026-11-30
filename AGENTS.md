@@ -85,6 +85,8 @@ Design authority: `docs/superpowers/specs/2026-09-26-kypulse-design.md`. Plans l
 
 ## Verification
 
+- Merge gate `Go build, vet & tests (SQLite)` requires every application CI job in `.github/workflows/ci.yml` to succeed on pull requests and merge-queue candidates.
+
 - `make ci`: tidy check, gofmt, vet, race tests, frontend tests, smoke test.
 - Repeat full race suites with `GODEBUG=fips140=on` on SQLite and PostgreSQL;
   CI runs both as parallel legs gated by the required Go checks. The synthetic Compose checker
