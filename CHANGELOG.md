@@ -2,6 +2,15 @@
 
 ## 0.6.1 — pending
 
+- **The image is distroless** (`gcr.io/distroless/static-debian12`). It has no shell, `cat`,
+  `rm` or `wget`, so `docker compose exec app sh` (or `cat`) no longer works: read the first
+  admin password with `docker cp kypulse:/app/data/initial-admin-password - | tar -xO`
+  ([Running](docs/RUNNING.md#quick-start)). `/app/kypulse healthcheck` checks `/healthz` and is
+  the image's `HEALTHCHECK`, with the same timings. A Compose file or orchestrator that runs
+  `wget` against this image must change to `["CMD", "/app/kypulse", "healthcheck"]`, and only
+  together with the image: an older image does not know `healthcheck`. The uid and gid (10001),
+  paths, volumes, ports and environment are unchanged, and existing data opens as before.
+
 - The bundled PostgreSQL (`--profile postgres`) moves from 17 to 18 (`18.7`, pinned by digest), in a new `postgres` volume. The next `up` dumps the 17 `pgdata` volume once and restores it into 18; `pgdata` is kept for rollback, and removing it is the operator's choice. It needs about twice the 17 data in free disk. Read [PostgreSQL 17 to 18](docs/CONFIGURATION.md#postgresql-17-to-18) before upgrading.
 
 - After a rollback to 17 that ran 17 again, the next `up` refuses to start the older 18 and says how to move 17 again or keep 18 (shared upgrade script, kit v4). The check still holds after `upgrade-from-17` is removed.

@@ -33,6 +33,11 @@ Design authority: `docs/superpowers/specs/2026-09-26-kypulse-design.md`. Plans l
 - Module `github.com/Busnes-app/kypulse-server`; binary `kypulse`; image
   `ghcr.io/busnes-app/kypulse-server`; application settings are `KYPULSE_*` except
   suite-wide `KY_LOG_LEVEL`. The documented Go runtime profile uses `GODEBUG`.
+- The runtime image is distroless static (no shell, `cat`, `rm` or `wget`) running as numeric
+  10001:10001 with no passwd entry; nothing may look the user up by name. The server runs no
+  external program. Directories are made in a builder stage and copied with `--chown`. The image
+  health check runs `/app/kypulse healthcheck` (loopback `/healthz` on `KYPULSE_PORT`, then
+  `PORT`, then 8080). Builder stages run on `$BUILDPLATFORM` and cross-compile for `$TARGETARCH`.
 - Two roles, `admin` and `viewer`; the store refuses anything else and identity providers map
   through `sso.RoleFor`. Every admin-only route answers 403 to a viewer. A viewer sees Status,
   Alerts, app detail pages and Settings (read-only, no webhook form); Backup and every

@@ -66,6 +66,12 @@ func main() {
 		case "audit-verify":
 			runAuditVerify()
 			return
+		case "healthcheck":
+			if err := healthcheck(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		case "version":
 			fmt.Println("kypulse v" + appversion.String() + " (Busnes.app KyPulse)")
 			return

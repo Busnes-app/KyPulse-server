@@ -32,7 +32,7 @@ func TestDeploymentFilesStayHardened(t *testing.T) {
 		},
 		"Dockerfile": {
 			`(?m)^USER 10001:10001$`,
-			`(?m)^HEALTHCHECK .*$`,
+			`(?m)^HEALTHCHECK .*\n\s+CMD \["/app/kypulse", "healthcheck"\]$`, // no shell or wget in the image
 			`(?m)^RUN npm ci$`,
 			`(?m)^ENV KYPULSE_ENV=production$`,
 		},

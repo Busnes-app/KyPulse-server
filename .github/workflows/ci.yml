@@ -358,7 +358,8 @@ jobs:
             kypulse:ci
           trap 'docker logs kypulse_ci; docker rm -f kypulse_ci' EXIT
 
-          [ "$(docker exec kypulse_ci id -u)" = 10001 ] || { echo "container runs as root"; exit 1; }
+          # No shell or id in the image: ask the host which uid the server process runs as.
+          [ "$(docker top kypulse_ci -o pid,uid | awk 'NR==2 {print $2}')" = 10001 ] || { echo "container does not run as 10001"; exit 1; }
           for _ in $(seq 30); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' kypulse_ci)" = healthy ] && break
             sleep 2
