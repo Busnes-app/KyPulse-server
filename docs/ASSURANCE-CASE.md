@@ -84,7 +84,7 @@ publishes on loopback by default; TLS is the reverse proxy's job.
 ## Secure design principles applied
 
 - **Least privilege.** Two roles; the store refuses any other. A source token can only ingest. The
-  container runs as uid 10001, and Compose runs it read-only with all capabilities dropped and
+  container runs as uid 10001 on a distroless image with no shell, and Compose runs it read-only with all capabilities dropped and
   `no-new-privileges` (`Dockerfile`, `docker-compose.yml`). KyPulse is read-only towards the apps
   it watches.
 - **Fail-safe defaults.** Forwarded headers are ignored until a proxy is named. Loopback and

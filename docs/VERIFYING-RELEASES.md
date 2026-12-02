@@ -64,7 +64,7 @@ drop the `:Z` volume suffix.
 ```bash
 v=<release version>
 git clone --branch v$v https://github.com/Busnes-app/KyPulse-server.git kypulse-v$v && cd kypulse-v$v
-go_version=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' Dockerfile)
+go_version=$(sed -n 's/^FROM .*golang:\([0-9.]*\)-.*/\1/p' Dockerfile)
 GOTOOLCHAIN=go$go_version CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -trimpath \
   -ldflags="-s -w -X github.com/Busnes-app/kypulse-server/internal/appversion.release=$v" \
   -o kypulse-from-source ./cmd/server
@@ -75,7 +75,7 @@ sha256sum kypulse-from-source kypulse-from-image
 
 The two hashes must match. This works because the image embeds `web/dist` rebuilt from source, and
 CI fails any commit whose committed `web/dist` differs from a fresh `npm run build`. The image
-layers around the binary (Alpine, CA certificates, time zones) are not rebuilt bit for bit; the
+layers around the binary (the distroless base: CA certificates, time zones) are not rebuilt bit for bit; the
 binary is what you are checking.
 
 `-buildvcs=false` is needed only because a clone has a `.git` directory; the image build context
