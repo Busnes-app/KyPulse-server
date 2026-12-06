@@ -12,6 +12,7 @@ import (
 )
 
 func TestPairingSealsAndFiltersFromSettings(t *testing.T) {
+	t.Parallel()
 	cfg := &config.Config{Database: testdb.Config(t)}
 	cfg.Security.EncryptionKey = make([]byte, 32)
 	st, err := store.Open(context.Background(), cfg.Database)

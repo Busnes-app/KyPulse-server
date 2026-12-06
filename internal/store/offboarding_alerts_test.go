@@ -10,6 +10,7 @@ import (
 )
 
 func TestOffboardingAlertAtomicReceiptAndSourceScope(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	ctx := context.Background()
 	target := &Target{ID: "bridge", Name: "Offboarding bridge", URL: "https://bridge.example/healthz", Enabled: true}

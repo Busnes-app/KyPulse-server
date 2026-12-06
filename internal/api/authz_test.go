@@ -8,41 +8,33 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Busnes-app/ky-primitives/password"
 	"github.com/Busnes-app/kypulse-server/internal/api"
 	"github.com/Busnes-app/kypulse-server/internal/auth"
+	"github.com/Busnes-app/kypulse-server/internal/config"
 	"github.com/Busnes-app/kypulse-server/internal/store"
 )
 
 // loginAs creates a user with the given role and returns its session cookie.
-func loginAs(t *testing.T, srv *api.Server, st store.Store, username, role string) *http.Cookie {
+func loginAs(t *testing.T, _ *api.Server, st store.Store, username, role string) *http.Cookie {
 	t.Helper()
 
 	const testPassword = "SuperSecretPass123!"
-	hash, err := password.Hash(testPassword)
-	if err != nil {
-		t.Fatalf("hash password: %v", err)
-	}
-
-	err = st.Users().CreateUser(context.Background(), &store.User{
+	user := &store.User{
 		ID:           "usr_" + username,
 		Username:     username,
-		PasswordHash: hash,
+		PasswordHash: testPasswordHash(t, testPassword),
 		Role:         role,
 		Status:       "active",
 		SSOProvider:  "local",
-	})
-	if err != nil {
+	}
+	if err := st.Users().CreateUser(context.Background(), user); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 
-	body, _ := json.Marshal(map[string]string{"username": username, "password": testPassword})
-	req := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("login as %s: got %d: %s", username, w.Code, w.Body.String())
+	req := httptest.NewRequest("POST", "/api/auth/login", nil)
+	if _, _, err := auth.NewSessionManager(st, config.SecurityConfig{}).IssueSession(context.Background(), w, req, user); err != nil {
+		t.Fatalf("issue session for %s: %v", username, err)
 	}
 
 	for _, c := range w.Result().Cookies() {
@@ -70,6 +62,7 @@ func do(t *testing.T, srv *api.Server, method, path string, cookie *http.Cookie)
 // Settings drive the login screen, so part of the payload is public. Secrets
 // (the webhook secret, the recovery token) live in extra_settings and must not be.
 func TestSettingsExposureByRole(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	if err := st.Settings().SetSetting(context.Background(), "webhook_secret", "super-secret-value"); err != nil {
 		t.Fatalf("seed setting: %v", err)
@@ -131,6 +124,7 @@ func TestSettingsExposureByRole(t *testing.T) {
 }
 
 func TestPrivilegedEndpointsRequireAdmin(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		method string
 		path   string
@@ -162,6 +156,7 @@ func TestPrivilegedEndpointsRequireAdmin(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			t.Parallel()
 			srv, st, _ := setupTestServer(t)
 
 			if got := do(t, srv, tc.method, tc.path, nil).Code; got != http.StatusUnauthorized {
@@ -183,6 +178,7 @@ func TestPrivilegedEndpointsRequireAdmin(t *testing.T) {
 }
 
 func TestHealthzIsPublicAndReportsTheDatabase(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	w := do(t, srv, "GET", "/healthz", nil)
 	if w.Code != http.StatusOK {
@@ -213,6 +209,7 @@ func TestHealthzIsPublicAndReportsTheDatabase(t *testing.T) {
 }
 
 func TestHealthzDegradesOnABrokenChain(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	ctx := context.Background()
 	if err := st.Audit().LogAudit(ctx, &store.AuditRecord{UserID: "u1", Action: "test.event"}); err != nil {
@@ -232,6 +229,7 @@ func TestHealthzDegradesOnABrokenChain(t *testing.T) {
 }
 
 func TestHealthzReportsDatabaseDown(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)

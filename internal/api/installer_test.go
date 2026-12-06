@@ -21,6 +21,7 @@ import (
 )
 
 func TestInstallerLiveActivationRolesAndSignedRevocation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, st, cfg := setupTestServer(t)
 	cfg.Server.AppURL = "https://pulse.example.test"

@@ -12,6 +12,7 @@ import (
 )
 
 func TestInstallerMonitoringCheckOnReadOnlyConnection(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	s.db.SetMaxOpenConns(1)
 	ctx := context.Background()

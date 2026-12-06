@@ -63,6 +63,7 @@ func yard() *fakeHTTP {
 }
 
 func TestPullBuildsFactsPerEndpointAndSkipsKubernetes(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, now := pairedService(t, h)
 	if err := svc.PullNow(context.Background()); err != nil {
@@ -107,6 +108,7 @@ func containsStr(s, sub string) bool {
 }
 
 func TestAnEndpointFailingWithAnythingButA404FailsThePull(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, now := pairedService(t, h)
 	h.answers["/api/organizations/org_a/endpoints/ep_3/inventory"] = struct {
@@ -122,6 +124,7 @@ func TestAnEndpointFailingWithAnythingButA404FailsThePull(t *testing.T) {
 }
 
 func TestOpenAdoptsTheStoredPairingBeforeAnyPull(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	h.err = context.DeadlineExceeded
 	svc, now := pairedService(t, h) // Open ran; no pull yet
@@ -143,6 +146,7 @@ func TestOpenAdoptsTheStoredPairingBeforeAnyPull(t *testing.T) {
 }
 
 func TestPullRecoversPairingAfterStartupReadFailure(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	h.err = context.DeadlineExceeded
 	svc, now := pairedService(t, h)
@@ -161,6 +165,7 @@ func TestPullRecoversPairingAfterStartupReadFailure(t *testing.T) {
 }
 
 func TestAllMissingEndpointDataFailsPullWithoutReplacingSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"inventory", "samples"} {
 		t.Run(route, func(t *testing.T) {
 			h := yard()
@@ -187,6 +192,7 @@ func TestAllMissingEndpointDataFailsPullWithoutReplacingSnapshot(t *testing.T) {
 }
 
 func TestNoEligibleEndpointsIsSuccessfulEmptyInventory(t *testing.T) {
+	t.Parallel()
 	h := answers(map[string]struct {
 		code int
 		body any
@@ -204,6 +210,7 @@ func TestNoEligibleEndpointsIsSuccessfulEmptyInventory(t *testing.T) {
 }
 
 func TestUnreadablePairingIsLogged(t *testing.T) {
+	t.Parallel()
 	svc, _ := pairedService(t, yard())
 	if err := svc.Pairing.Settings.SetSetting(context.Background(), "kyyard_enc", "not-sealed"); err != nil {
 		t.Fatal(err)
@@ -219,6 +226,7 @@ func TestUnreadablePairingIsLogged(t *testing.T) {
 }
 
 func TestRestartsInTheLastHourAndStaleness(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, now := pairedService(t, h)
 	_ = svc.PullNow(context.Background())
@@ -268,6 +276,7 @@ func TestRestartsInTheLastHourAndStaleness(t *testing.T) {
 }
 
 func TestRevokedTokenReportsUnauthorizedAndStale(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, now := pairedService(t, h)
 	if err := svc.PullNow(context.Background()); err != nil {
@@ -287,6 +296,7 @@ func TestRevokedTokenReportsUnauthorizedAndStale(t *testing.T) {
 }
 
 func TestUnpairClearsAndDisappearedContainerIsGone(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, now := pairedService(t, h)
 	_ = svc.PullNow(context.Background())
@@ -314,6 +324,7 @@ func TestUnpairClearsAndDisappearedContainerIsGone(t *testing.T) {
 }
 
 func TestClearDuringPullDoesNotResurrect(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, now := pairedService(t, h)
 	h.beforeAnswer = func() {
@@ -352,6 +363,7 @@ func TestClearDuringPullDoesNotResurrect(t *testing.T) {
 }
 
 func TestRunPullsOnScheduleAndStops(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, _ := pairedService(t, h)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -377,6 +389,7 @@ func TestRunPullsOnScheduleAndStops(t *testing.T) {
 // TestKickWakesTheLoop proves Kick nudges Run to pull immediately instead of waiting for its
 // ticker: the ticker here is an hour, so any pull after the first must have come from Kick.
 func TestKickWakesTheLoop(t *testing.T) {
+	t.Parallel()
 	h := yard()
 	svc, _ := pairedService(t, h)
 	ctx, cancel := context.WithCancel(context.Background())

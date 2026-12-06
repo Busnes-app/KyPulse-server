@@ -12,6 +12,7 @@ import (
 )
 
 func TestValidateHostPort(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		in    string
 		local bool
@@ -57,6 +58,7 @@ func handshakeClient(srv *httptest.Server, ip string) *Client {
 }
 
 func TestHandshakeGuardsTheResolvedAddress(t *testing.T) {
+	t.Parallel()
 	var requests int
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
 	defer srv.Close()
@@ -86,6 +88,7 @@ func TestHandshakeGuardsTheResolvedAddress(t *testing.T) {
 }
 
 func TestHandshakeReturnsTheChainOnAFailedVerification(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	defer srv.Close()
 	c := handshakeClient(srv, "10.1.2.3")
@@ -97,6 +100,7 @@ func TestHandshakeReturnsTheChainOnAFailedVerification(t *testing.T) {
 }
 
 func TestGetCarriesTheHandshake(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	defer srv.Close()
 	c := handshakeClient(srv, "10.1.2.3")

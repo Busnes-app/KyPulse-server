@@ -38,6 +38,7 @@ func rawExec(t *testing.T, driver, dsn string, statements ...string) {
 // Q5 C: the case-insensitive unique index is created only when no names clash; until
 // then the server runs, reports the clashes and refuses new case variants, renaming nothing.
 func TestUsernameCaseVariants(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testdb.Config(t)
 	st, err := store.Open(ctx, cfg)
@@ -114,6 +115,7 @@ func TestUsernameCaseVariants(t *testing.T) {
 // While a legacy clash keeps the index away, concurrent writers still cannot add a new
 // case variant: on PostgreSQL the check would otherwise race under read committed.
 func TestConcurrentCaseVariantsWithoutTheIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := testdb.Config(t)
 	st, err := store.Open(ctx, cfg)
@@ -157,6 +159,7 @@ func TestConcurrentCaseVariantsWithoutTheIndex(t *testing.T) {
 // provisioning of a case variant while the index is absent. It holds that lock on one
 // connection, so even a pool of one or two connections never deadlocks.
 func TestInstallerAndProvisioningCannotBothTakeACaseVariant(t *testing.T) {
+	t.Parallel()
 	for _, pool := range []int{0, 1, 2} {
 		t.Run(fmt.Sprintf("pool=%d", pool), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

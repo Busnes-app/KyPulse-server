@@ -14,6 +14,7 @@ import (
 )
 
 func TestInstallerMonitoringPrivateIPCAndNativeAlertSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	srv, st, cfg := setupTestServer(t)
 	file := filepath.Join(t.TempDir(), "token")

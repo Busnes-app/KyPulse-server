@@ -10,6 +10,7 @@ import (
 )
 
 func TestTargetLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -78,6 +79,7 @@ func TestTargetLifecycle(t *testing.T) {
 }
 
 func TestTargetEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	for _, id := range []string{"a", "b"} {
@@ -118,6 +120,7 @@ func TestTargetEvents(t *testing.T) {
 }
 
 func TestPruneEventsKeepsRecentAndPending(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	if err := st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "a", URL: "https://a/", Enabled: true}); err != nil {
@@ -145,6 +148,7 @@ func TestPruneEventsKeepsRecentAndPending(t *testing.T) {
 
 // A recovery clears "until fixed" only: a timed silence set meanwhile must survive it.
 func TestClearUntilFixedKeepsATimedSilence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	if err := st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "a", URL: "https://a/", Enabled: true}); err != nil {
@@ -175,6 +179,7 @@ func TestClearUntilFixedKeepsATimedSilence(t *testing.T) {
 }
 
 func TestUpdateTargetResetsHealthOnNewURL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	tg := &store.Target{ID: "a", Name: "a", URL: "https://a/", IntervalSec: 30, Enabled: true}
@@ -206,6 +211,7 @@ func TestUpdateTargetResetsHealthOnNewURL(t *testing.T) {
 }
 
 func TestTransitionsSince(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	if err := st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "a", URL: "https://a/", IntervalSec: 30, Enabled: true}); err != nil {
@@ -233,6 +239,7 @@ func TestTransitionsSince(t *testing.T) {
 
 // A poll result for a URL the target no longer has is not recorded.
 func TestRecordPollRefusesAnEditedURL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	if err := st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "a", URL: "https://new/", IntervalSec: 30, Enabled: true}); err != nil {
@@ -249,6 +256,7 @@ func TestRecordPollRefusesAnEditedURL(t *testing.T) {
 
 // A TLS target keeps its SNI and local permission; a new SNI resets only the certificate track.
 func TestTLSTargetColumns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	tg := &store.Target{ID: "e", Name: "edge", URL: "tls://edge.lan:443", SNI: "edge.lan", AllowLocal: true, IntervalSec: 30, Enabled: true}

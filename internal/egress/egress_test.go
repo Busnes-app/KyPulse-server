@@ -24,6 +24,7 @@ func testClient(t *testing.T, srv *httptest.Server, fakeIP string, o Options) *C
 }
 
 func TestValidateURL(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		url       string
 		allowHTTP bool
@@ -56,6 +57,7 @@ func TestValidateURL(t *testing.T) {
 }
 
 func TestDialRefusesANameThatResolvesToLoopback(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
 	for _, ip := range []string{"127.0.0.1", "::1", "169.254.169.254", "0.0.0.0"} {
@@ -71,6 +73,7 @@ func TestDialRefusesANameThatResolvesToLoopback(t *testing.T) {
 }
 
 func TestGetReturnsTheBodyFromALANAddress(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("User-Agent") != "kypulse" {
 			t.Errorf("user agent = %q", r.Header.Get("User-Agent"))
@@ -92,6 +95,7 @@ func TestGetReturnsTheBodyFromALANAddress(t *testing.T) {
 // A name with a dead first address still reaches its live second one; refused addresses
 // are never dialled.
 func TestDialFallsBackToTheNextAllowedAddress(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
 	var tried []string
@@ -119,6 +123,7 @@ func TestDialFallsBackToTheNextAllowedAddress(t *testing.T) {
 // reached inside the request budget, also when the client's own timeout is long (the sender's
 // client allows minutes while each request has seconds).
 func TestDialFallsBackPastABlackholedAddress(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
 	lookup := func(context.Context, string, string) ([]net.IP, error) {
@@ -141,6 +146,7 @@ func TestDialFallsBackPastABlackholedAddress(t *testing.T) {
 }
 
 func TestRedirectIsRefused(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://evil.test/", http.StatusFound)
 	}))
@@ -153,6 +159,7 @@ func TestRedirectIsRefused(t *testing.T) {
 }
 
 func TestBodyOverTheCapIsAnError(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(strings.Repeat("x", 100)))
 	}))
@@ -171,6 +178,7 @@ func TestBodyOverTheCapIsAnError(t *testing.T) {
 // TestGetWithHonoursALargerMaxBody: KyYard's reader raises the cap to 2 MiB for inventories
 // near KyYard's own 1 MiB snapshot bound, which the 64 KiB default would refuse.
 func TestGetWithHonoursALargerMaxBody(t *testing.T) {
+	t.Parallel()
 	body := strings.Repeat("x", 12<<20/10)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(body))
@@ -188,6 +196,7 @@ func TestGetWithHonoursALargerMaxBody(t *testing.T) {
 }
 
 func TestTimeoutIsNamed(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
@@ -203,6 +212,7 @@ func TestTimeoutIsNamed(t *testing.T) {
 }
 
 func TestPostSendsHeadersAndBody(t *testing.T) {
+	t.Parallel()
 	var gotType, gotKey, gotBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotType = r.Header.Get("Content-Type")
@@ -223,6 +233,7 @@ func TestPostSendsHeadersAndBody(t *testing.T) {
 }
 
 func TestGetWithSendsHeaders(t *testing.T) {
+	t.Parallel()
 	var got http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Clone() }))
 	defer srv.Close()
@@ -236,6 +247,7 @@ func TestGetWithSendsHeaders(t *testing.T) {
 }
 
 func TestCauseVocabulary(t *testing.T) {
+	t.Parallel()
 	if got := Cause(&net.DNSError{IsNotFound: true}); got != "dns" {
 		t.Errorf("dns: %q", got)
 	}

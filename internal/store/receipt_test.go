@@ -10,6 +10,7 @@ import (
 )
 
 func TestSequencedReceiptAtomicReplay(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	ctx := context.Background()
 	if err := s.Sources().CreateCode(ctx, "code", "", time.Now().Add(time.Minute)); err != nil {

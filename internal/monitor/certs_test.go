@@ -33,6 +33,7 @@ func certEvents(t *testing.T, st store.Store, id string) []*store.TargetEvent {
 }
 
 func TestCertificateWarnsThenGoesCriticalAndReminds(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	if err := st.Targets().CreateTarget(ctx, &store.Target{ID: "app", Name: "App", URL: "https://app.lan/healthz", Enabled: true}); err != nil {
@@ -88,6 +89,7 @@ func TestCertificateWarnsThenGoesCriticalAndReminds(t *testing.T) {
 }
 
 func TestCertificateFailuresAndThresholds(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	if err := monitor.SetThresholds(ctx, st.Settings(), 60, 30); err != nil {
@@ -125,6 +127,7 @@ func TestCertificateFailuresAndThresholds(t *testing.T) {
 }
 
 func TestCertificateTrackSurvivesAPollWithoutACertificate(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	if err := st.Targets().CreateTarget(ctx, &store.Target{ID: "e", Name: "Edge", URL: "tls://edge.lan:443", Enabled: true}); err != nil {
@@ -138,6 +141,7 @@ func TestCertificateTrackSurvivesAPollWithoutACertificate(t *testing.T) {
 }
 
 func TestEditingTheSNIDropsAPollInFlight(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	tg := &store.Target{ID: "e", Name: "Edge", URL: "tls://edge.lan:443", SNI: "old.lan", Enabled: true}

@@ -49,6 +49,7 @@ func ingestRequest(srv *api.Server, token string, body []byte, chunked bool) *ht
 }
 
 func TestIngestBatchAndLimits(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, source := pairedLogSource(t, st)
 	for _, chunked := range []bool{false, true} {
@@ -95,6 +96,7 @@ func TestIngestBatchAndLimits(t *testing.T) {
 }
 
 func TestIngestUsesConfiguredByteCap(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	cfg.Logs.MaxBytes = 1000
 	token, _ := pairedLogSource(t, st)
@@ -111,6 +113,7 @@ func TestIngestUsesConfiguredByteCap(t *testing.T) {
 }
 
 func TestIngestRateLimitAndRevocation(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, source := pairedLogSource(t, st)
 	for i := 0; i < 60; i++ {
@@ -144,6 +147,7 @@ func (r *revokeOnRead) Read(p []byte) (int, error) {
 }
 
 func TestIngestRevokedAfterAuthentication(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, source := pairedLogSource(t, st)
 	reader := &revokeOnRead{body: strings.NewReader("{\"line\":\"too late\"}\n"), revoke: func() {
@@ -166,6 +170,7 @@ func TestIngestRevokedAfterAuthentication(t *testing.T) {
 }
 
 func TestIngestMediaAndBearerBoundary(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, _ := pairedLogSource(t, st)
 	for _, tc := range []struct {
@@ -192,6 +197,7 @@ func TestIngestMediaAndBearerBoundary(t *testing.T) {
 }
 
 func TestLogReadsAreAdminOnlyAndSanitized(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "logsadmin", "admin")
 	viewer := loginAs(t, srv, st, "logsviewer", "viewer")
@@ -238,6 +244,7 @@ func TestLogReadsAreAdminOnlyAndSanitized(t *testing.T) {
 }
 
 func TestLogReadRejectsMalformedQueryEncoding(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "queryadmin", "admin")
 	for _, path := range []string{
@@ -255,6 +262,7 @@ func TestLogReadRejectsMalformedQueryEncoding(t *testing.T) {
 }
 
 func TestLogRouteAuthenticationDenials(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, _ := pairedLogSource(t, st)
 	for _, path := range []string{"/api/logs", "/api/activity"} {
@@ -284,6 +292,7 @@ func TestLogRouteAuthenticationDenials(t *testing.T) {
 }
 
 func TestIngestNULNormalizesForBothBackends(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, _ := pairedLogSource(t, st)
 	inner := map[string]any{"app": "a\x00b", "message": "m\x00n", "seq": 1, "hash": "h", "fields": []string{}, "action": "act\x00ion", "user_id": "u\x00ser"}
@@ -310,6 +319,7 @@ func TestIngestNULNormalizesForBothBackends(t *testing.T) {
 }
 
 func TestActivitySummaryIgnoresPaginationAndDistinguishesFilteredEmpty(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "summaryadmin", "admin")
 	now := time.Now().UTC().Truncate(time.Second)
@@ -345,6 +355,7 @@ func TestActivitySummaryIgnoresPaginationAndDistinguishesFilteredEmpty(t *testin
 }
 
 func TestIngestUTCTimestampRange(t *testing.T) {
+	t.Parallel()
 	for _, stamp := range []string{"9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"} {
 		for _, input := range []string{"transport", "application", "application-with-transport"} {
 			t.Run(input+"/"+stamp, func(t *testing.T) {

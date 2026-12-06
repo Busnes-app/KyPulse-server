@@ -35,6 +35,7 @@ func logN(t *testing.T, st *SQLStore, n int) {
 }
 
 func TestAuditChainAppendsAndVerifies(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t))
 	logN(t, st, 3)
 	status, err := st.Audit().VerifyChain(context.Background())
@@ -54,6 +55,7 @@ func TestAuditChainAppendsAndVerifies(t *testing.T) {
 }
 
 func TestAuditChainResumesAcrossOpen(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	first := openAudit(t, cfg)
 	if p := first.Audit().Placement(); p.Mode != "new" || p.Count != 0 || p.Head != genesisHash {
@@ -79,6 +81,7 @@ func TestAuditChainResumesAcrossOpen(t *testing.T) {
 }
 
 func TestAuditChainDetectsTamper(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 3)
@@ -98,6 +101,7 @@ func TestAuditChainDetectsTamper(t *testing.T) {
 }
 
 func TestAuditChainDetectsTruncationAndRefusesToOpen(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 3)
@@ -115,6 +119,7 @@ func TestAuditChainDetectsTruncationAndRefusesToOpen(t *testing.T) {
 }
 
 func TestAuditChainRefusesToOpenWithoutAnchor(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 2)
@@ -156,6 +161,7 @@ func unmigrate(t *testing.T, st *SQLStore) {
 }
 
 func TestAuditLegacyRowsAreKeyedOnlyByMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	t.Run("upgrade", func(t *testing.T) {
 		cfg := testdb.Config(t)
@@ -196,6 +202,7 @@ func TestAuditLegacyRowsAreKeyedOnlyByMigration(t *testing.T) {
 // Two processes on one database: each must chain onto the other's records, not its own
 // memory of the tail.
 func TestAppendFollowsAnotherProcess(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	a := openAudit(t, cfg)
 	b := openAudit(t, cfg)
@@ -210,6 +217,7 @@ func TestAppendFollowsAnotherProcess(t *testing.T) {
 }
 
 func TestParallelAppendsStayChained(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t))
 	ctx := context.Background()
 	var wg sync.WaitGroup
@@ -236,6 +244,7 @@ func TestParallelAppendsStayChained(t *testing.T) {
 }
 
 func TestAuditAppendAfterRolledBackAppend(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := openAudit(t, testdb.Config(t))
 	logN(t, st, 2)
@@ -260,6 +269,7 @@ func TestAuditAppendAfterRolledBackAppend(t *testing.T) {
 }
 
 func TestPasswordChangeRowIsChained(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t))
 	ctx := context.Background()
 	u := &User{ID: "usr_1", Username: "a", DisplayName: "a", PasswordHash: "old", Role: RoleAdmin, Status: "active", SSOProvider: "local", MustChangePassword: true}
@@ -279,6 +289,7 @@ func TestPasswordChangeRowIsChained(t *testing.T) {
 }
 
 func TestAuditChainRefusesToOpenAfterMiddleDeletion(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 3)
@@ -293,6 +304,7 @@ func TestAuditChainRefusesToOpenAfterMiddleDeletion(t *testing.T) {
 }
 
 func TestAuditChainRefusesEmptiedLog(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 2)
@@ -307,6 +319,7 @@ func TestAuditChainRefusesEmptiedLog(t *testing.T) {
 }
 
 func TestAuditChainRefusesMixedRows(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 2)
@@ -324,6 +337,7 @@ func TestAuditChainRefusesMixedRows(t *testing.T) {
 // Ready must not flap under write load: a LogAudit committing while it places the chain
 // must not make an intact log look unplaceable.
 func TestReadyUnderConcurrentAppends(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t))
 	ctx := context.Background()
 
@@ -358,6 +372,7 @@ func TestReadyUnderConcurrentAppends(t *testing.T) {
 }
 
 func TestVerifyChainRefusesUnkeyedRows(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t))
 	logN(t, st, 2)
 	ctx := context.Background()
@@ -371,6 +386,7 @@ func TestVerifyChainRefusesUnkeyedRows(t *testing.T) {
 }
 
 func TestAuditRefusesTheWrongKey(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 2)
@@ -384,6 +400,7 @@ func TestAuditRefusesTheWrongKey(t *testing.T) {
 
 // A running server must not re-create a deleted anchor from memory.
 func TestDeletedAnchorFailsNextAppend(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t))
 	logN(t, st, 2)
 	ctx := context.Background()
@@ -402,6 +419,7 @@ func TestDeletedAnchorFailsNextAppend(t *testing.T) {
 // A deleted record replaced by a filler above the anchor keeps the count right; the highest
 // sequence must match the anchor too.
 func TestAuditChainRefusesFillerRowAboveAnchor(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	st := openAudit(t, cfg)
 	logN(t, st, 5)
@@ -424,6 +442,7 @@ func TestAuditChainRefusesFillerRowAboveAnchor(t *testing.T) {
 
 // A row appended past the anchor without moving it must fail verification, not be skipped.
 func TestVerifyChainRefusesRowPastAnchor(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t))
 	logN(t, st, 3)
 	ctx := context.Background()
@@ -438,6 +457,7 @@ func TestVerifyChainRefusesRowPastAnchor(t *testing.T) {
 
 // Two processes appending at once must not lose a record to a sequence collision.
 func TestConcurrentAppendsAcrossStores(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	stores := []*SQLStore{openAudit(t, cfg), openAudit(t, cfg)}
 	ctx := context.Background()
@@ -474,6 +494,7 @@ func (e busyErr) Error() string { return "database is locked" }
 func (e busyErr) Code() int     { return e.code }
 
 func TestIsSeqConflict(t *testing.T) {
+	t.Parallel()
 	st := openAudit(t, testdb.Config(t)) // the driver's real error on the Postgres run too
 	logN(t, st, 1)
 	_, dup := st.db.ExecContext(context.Background(), st.rebind(`INSERT INTO audit_records (action, created_at, seq) VALUES ('x', ?, 1)`), time.Now())

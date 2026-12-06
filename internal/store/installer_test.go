@@ -10,6 +10,7 @@ import (
 )
 
 func TestInstallerOwnedIdentityAtomicCheckAndDrift(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	b := applysetup.Common{Schema: applysetup.Schema, Service: "kypulse", SetupID: "271333e2-c221-4601-b249-563b3d828530", Admins: []applysetup.Identity{{Issuer: "https://identity.test", Subject: "owner-sub", Username: "owner-admin"}}, Everyday: []applysetup.Identity{{Issuer: "https://identity.test", Subject: "daily-sub", Username: "everyday"}}}
@@ -54,6 +55,7 @@ func TestInstallerOwnedIdentityAtomicCheckAndDrift(t *testing.T) {
 }
 
 func TestInstallerForeignCollisionRollsBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	foreign := &store.User{ID: "foreign", Username: "daily", Role: store.RoleViewer, Status: "active", SSOProvider: "local", PasswordHash: "retained-password"}

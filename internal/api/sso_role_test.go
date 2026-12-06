@@ -15,7 +15,7 @@ func TestSSOSignInAppliesKyIdentityRole(t *testing.T) {
 	t.Setenv("KYPULSE_KYSIGNON_ISSUER", idp.URL)
 	t.Setenv("KYPULSE_KYSIGNON_CLIENT_ID", "pulse")
 	t.Setenv("KYPULSE_SSO_AUTO_PROVISION", "true")
-	srv, st, _ := setupTestServer(t)
+	srv, st, _ := setupTestServerFromEnv(t)
 	ctx := context.Background()
 	role := func(sub string) string {
 		u, err := st.Users().GetUserBySSO(ctx, "kysignon", sub)
@@ -68,7 +68,7 @@ func TestSSOSignInReadsPerAppRoles(t *testing.T) {
 	t.Setenv("KYPULSE_KYSIGNON_ISSUER", idp.URL)
 	t.Setenv("KYPULSE_KYSIGNON_CLIENT_ID", "pulse")
 	t.Setenv("KYPULSE_SSO_AUTO_PROVISION", "true")
-	srv, st, _ := setupTestServer(t)
+	srv, st, _ := setupTestServerFromEnv(t)
 	role := func() string {
 		u, err := st.Users().GetUserBySSO(context.Background(), "kysignon", "ivy")
 		if err != nil {

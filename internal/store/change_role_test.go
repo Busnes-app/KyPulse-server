@@ -15,6 +15,7 @@ func newUser(name string) *store.User {
 
 // ChangeRole never undoes a deactivation that committed after the caller read the user.
 func TestChangeRoleRefusesAMovedRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	u := newUser("ann")

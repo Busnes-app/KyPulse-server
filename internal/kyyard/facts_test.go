@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseStatus(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		status string
 		health string

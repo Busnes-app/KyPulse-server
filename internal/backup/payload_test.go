@@ -22,6 +22,7 @@ import (
 )
 
 func TestCollectExcludesCollectedDataAndPreservesState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg, live := sqliteInstance(t)
 	user := &store.User{ID: "backup_user", Username: "backup-user", Role: store.RoleAdmin, Status: "active", SSOProvider: "local"}
@@ -153,6 +154,7 @@ func TestCollectExcludesCollectedDataAndPreservesState(t *testing.T) {
 }
 
 func TestCollectRefusesFailedSnapshotSanitization(t *testing.T) {
+	t.Parallel()
 	cfg, st := sqliteInstance(t)
 	now := time.Now().UTC()
 	if err := st.Logs().Append(context.Background(), "", store.LogBatch{Logs: []store.LogLine{{Time: now, ReceivedAt: now, Raw: "canary"}}}, 1024); err != nil {
@@ -192,6 +194,7 @@ func payloadConfig(t *testing.T) (*config.Config, []byte) {
 // A database outside <data dir>/kypulse.db would restore to a path the server never opens, so
 // it is refused like any other configuration a capsule cannot carry.
 func TestCollectRefusesANonDefaultDatabasePath(t *testing.T) {
+	t.Parallel()
 	cfg, _ := payloadConfig(t)
 	cfg.Database.DSN = filepath.Join(t.TempDir(), "elsewhere.db") + "?_pragma=busy_timeout(5000)"
 	elsewhere, err := store.Open(context.Background(), cfg.Database) // a real, snapshottable database
@@ -207,6 +210,7 @@ func TestCollectRefusesANonDefaultDatabasePath(t *testing.T) {
 // The encryption key must ride in the capsule: users.totp_secret_enc is AES-GCM under it, so
 // a restore without it hands the operator a database whose MFA secrets are gone for good.
 func TestCollectCarriesTheEncryptionKey(t *testing.T) {
+	t.Parallel()
 	cfg, key := payloadConfig(t)
 	payload, err := backup.Collect(context.Background(), cfg, "1.0.0")
 	if err != nil {
@@ -237,6 +241,7 @@ func TestCollectCarriesTheEncryptionKey(t *testing.T) {
 // A restore must come back paired, not half-paired: recovery.pub is public and the capsule is
 // sealed to that very key, so it rides along whenever the instance has one.
 func TestCollectCarriesTheRecoveryPublicKeyWhenPaired(t *testing.T) {
+	t.Parallel()
 	cfg, _ := payloadConfig(t)
 	ctx := context.Background()
 
@@ -288,6 +293,7 @@ func findFile(files []recoveryclient.File, path string) *recoveryclient.File {
 }
 
 func TestCollectRefusesAShortKey(t *testing.T) {
+	t.Parallel()
 	cfg, _ := payloadConfig(t)
 	cfg.Security.EncryptionKey = cfg.Security.EncryptionKey[:16]
 	if _, err := backup.Collect(context.Background(), cfg, "1.0.0"); err == nil {
@@ -298,6 +304,7 @@ func TestCollectRefusesAShortKey(t *testing.T) {
 // The audit chain key must ride in the capsule: without it a restored audit log cannot be
 // verified against its hash chain.
 func TestCollectCarriesTheAuditKey(t *testing.T) {
+	t.Parallel()
 	cfg, _ := payloadConfig(t)
 	payload, err := backup.Collect(context.Background(), cfg, "1.0.0")
 	if err != nil {
@@ -323,6 +330,7 @@ func TestCollectCarriesTheAuditKey(t *testing.T) {
 }
 
 func TestCollectRefusesAShortAuditKey(t *testing.T) {
+	t.Parallel()
 	cfg, _ := payloadConfig(t)
 	cfg.Database.AuditKey = cfg.Database.AuditKey[:16]
 	if _, err := backup.Collect(context.Background(), cfg, "1.0.0"); err == nil {
@@ -333,6 +341,7 @@ func TestCollectRefusesAShortAuditKey(t *testing.T) {
 // The store runs in WAL mode, so a plain read of the main file misses every commit still in
 // the -wal. The snapshot must carry a row committed moments ago and never checkpointed.
 func TestSnapshotSeesUncheckpointedCommit(t *testing.T) {
+	t.Parallel()
 	cfg, st := sqliteInstance(t)
 	ctx := context.Background()
 	if err := st.Settings().SetSetting(ctx, "canary", "still-in-the-wal"); err != nil {
@@ -365,6 +374,7 @@ func TestSnapshotSeesUncheckpointedCommit(t *testing.T) {
 
 // A crashed backup leaves an unsanitized database copy; only its exact directory pattern goes.
 func TestSweepRemovesOnlyLeftoverSnapshots(t *testing.T) {
+	t.Parallel()
 	dir, outside := t.TempDir(), t.TempDir()
 	mustMkdir := func(p string) {
 		if err := os.MkdirAll(p, 0700); err != nil {
@@ -415,6 +425,7 @@ func TestSweepRemovesOnlyLeftoverSnapshots(t *testing.T) {
 }
 
 func TestCollectSweepsLeftoverSnapshot(t *testing.T) {
+	t.Parallel()
 	cfg, _ := sqliteInstance(t)
 	leftover := filepath.Join(cfg.Database.DataDir, "snapshot-42")
 	if err := os.Mkdir(leftover, 0700); err != nil {
@@ -431,6 +442,7 @@ func TestCollectSweepsLeftoverSnapshot(t *testing.T) {
 // A driver the collectors cannot snapshot must refuse, not seal a keys-and-config capsule
 // that a receipt would then call a backup.
 func TestCollectRefusesADriverItCannotSnapshot(t *testing.T) {
+	t.Parallel()
 	cfg, _ := payloadConfig(t)
 	cfg.Database.Driver = "postgres"
 	if _, err := backup.Collect(context.Background(), cfg, "1.0.0"); !errors.Is(err, backup.ErrNoDatabaseSnapshot) {

@@ -87,6 +87,7 @@ func answers(m map[string]struct {
 }
 
 func TestClaimPostsServiceNameAndSealsNothingInErrors(t *testing.T) {
+	t.Parallel()
 	h := answers(map[string]struct {
 		code int
 		body any
@@ -120,6 +121,7 @@ func TestClaimPostsServiceNameAndSealsNothingInErrors(t *testing.T) {
 }
 
 func TestReasonNamesClaimFailures(t *testing.T) {
+	t.Parallel()
 	if got := kyyard.Reason(kyyard.ErrPairingRefused); got != "pairing_refused" {
 		t.Errorf("refused: %q", got)
 	}
@@ -132,6 +134,7 @@ func TestReasonNamesClaimFailures(t *testing.T) {
 // (snapshot plus envelope, containers with 32 labels each) must decode. The egress side of the
 // same bound is TestGetWithHonoursALargerMaxBody.
 func TestInventoryNearKyYardsSnapshotCapParses(t *testing.T) {
+	t.Parallel()
 	labels := map[string]string{}
 	for i := range 32 {
 		labels[fmt.Sprintf("com.example.label-%02d", i)] = strings.Repeat("v", 40)
@@ -160,6 +163,7 @@ func TestInventoryNearKyYardsSnapshotCapParses(t *testing.T) {
 }
 
 func TestClientReadsWithBearerAndClassifiesErrors(t *testing.T) {
+	t.Parallel()
 	h := answers(map[string]struct {
 		code int
 		body any

@@ -111,6 +111,7 @@ func oneDownFromDown(t *testing.T, st store.Store, id string, at time.Time) {
 }
 
 func TestDueHonoursIntervalAndEnabled(t *testing.T) {
+	t.Parallel()
 	svc, st, _, now := newService(t)
 	ctx := context.Background()
 	_ = st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "a", URL: "https://a/", IntervalSec: 30, Enabled: true})
@@ -129,6 +130,7 @@ func TestDueHonoursIntervalAndEnabled(t *testing.T) {
 }
 
 func TestObserveRecordsStateTransitionsAndSends(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	_ = st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "KyVault", URL: "https://a/", IntervalSec: 30, Enabled: true})
@@ -171,6 +173,7 @@ func TestObserveRecordsStateTransitionsAndSends(t *testing.T) {
 }
 
 func TestObserveRecordsAFailedSend(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	poster.codes = []int{503, 503}
@@ -193,6 +196,7 @@ func TestObserveRecordsAFailedSend(t *testing.T) {
 }
 
 func TestObserveRecordsAnUnreadableWebhook(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	_ = st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "KyVault", URL: "https://a/", IntervalSec: 30, Enabled: true})
@@ -222,6 +226,7 @@ func TestObserveRecordsAnUnreadableWebhook(t *testing.T) {
 }
 
 func TestSendErrorsNeverCarryTheURL(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	poster.err = &url.Error{Op: "Post", URL: "https://discord.com/api/webhooks/1/SECRETTOKEN", Err: errors.New("dial: connection refused")}
@@ -257,6 +262,7 @@ func blockPoster(t *testing.T, poster *fakePoster, entered int) (release func())
 }
 
 func TestSlowDeliveryDoesNotBlockObserve(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	release := blockPoster(t, poster, 2)
 	oneDownFromDown(t, st, "a", *now)
@@ -286,6 +292,7 @@ func TestSlowDeliveryDoesNotBlockObserve(t *testing.T) {
 // A full queue drops reminders, never a transition: c's down is held, then superseded by
 // c's recovery, which is delivered once the sender has room.
 func TestQueueOverflowDropsRemindersAndHoldsTransitions(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newServiceSized(t, 1)
 	release := blockPoster(t, poster, 3)
 	ctx := context.Background()
@@ -321,6 +328,7 @@ func TestQueueOverflowDropsRemindersAndHoldsTransitions(t *testing.T) {
 // A flapping target is recorded transition by transition, but the webhook hears about the
 // flapping once, as its own event.
 func TestFlappingIsOneWebhook(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	_ = st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "KyVault", URL: "https://a/", IntervalSec: 10, Enabled: true})
@@ -354,6 +362,7 @@ func TestFlappingIsOneWebhook(t *testing.T) {
 }
 
 func TestShutdownCancelsQueuedDeliveries(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	svc, st, poster, now := newServiceCtx(t, ctx, 4)
 	release := blockPoster(t, poster, 2)
@@ -392,6 +401,7 @@ func (p *ctxPoster) Post(ctx context.Context, _ string, _ string, _ []byte, _ ma
 }
 
 func TestShutdownCutsInFlightSendAfterGrace(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	svc, st, _, now := newServiceCtx(t, ctx, 0)
 	poster := &ctxPoster{entered: make(chan struct{}, 1)}
@@ -418,6 +428,7 @@ func TestShutdownCutsInFlightSendAfterGrace(t *testing.T) {
 }
 
 func TestSilenceStopsSendsAndUntilFixedClears(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	_ = st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "KyVault", URL: "https://a/", IntervalSec: 30, Enabled: true})
@@ -452,6 +463,7 @@ func TestSilenceStopsSendsAndUntilFixedClears(t *testing.T) {
 }
 
 func TestSendTestRecordsStatus(t *testing.T) {
+	t.Parallel()
 	svc, _, poster, _ := newService(t)
 	if err := svc.SendTest(context.Background()); err != nil || poster.calls != 1 || !poster.sent[0].Test {
 		t.Fatalf("test send: %v calls=%d %+v", err, poster.calls, poster.sent)
@@ -463,6 +475,7 @@ func TestSendTestRecordsStatus(t *testing.T) {
 }
 
 func TestSendTestMakesOneAttempt(t *testing.T) {
+	t.Parallel()
 	svc, _, poster, _ := newService(t)
 	poster.codes = []int{500, 500, 500, 500}
 	err := svc.SendTest(context.Background())
@@ -478,6 +491,7 @@ func TestSendTestMakesOneAttempt(t *testing.T) {
 }
 
 func TestObserveIgnoresADeletedTarget(t *testing.T) {
+	t.Parallel()
 	svc, _, poster, now := newService(t)
 	observe(svc, "gone", poller.Down, *now) // must not panic or send
 	if poster.calls != 0 {
@@ -487,6 +501,7 @@ func TestObserveIgnoresADeletedTarget(t *testing.T) {
 
 // A poll of the old URL that lands after an edit must not classify the new endpoint.
 func TestObserveIgnoresAPollOfAnEditedURL(t *testing.T) {
+	t.Parallel()
 	svc, st, _, now := newService(t)
 	ctx := context.Background()
 	_ = st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "a", URL: "https://old/", IntervalSec: 30, Enabled: true})
@@ -507,6 +522,7 @@ func TestObserveIgnoresAPollOfAnEditedURL(t *testing.T) {
 // "Until fixed" on a down target ends when its URL is corrected: otherwise the new endpoint's
 // first ok (pending -> ok, not a recovery) keeps the silence and its next outage is never sent.
 func TestURLEditEndsUntilFixedSilence(t *testing.T) {
+	t.Parallel()
 	svc, st, poster, now := newService(t)
 	ctx := context.Background()
 	oneDownFromDown(t, st, "a", *now)
@@ -531,6 +547,7 @@ func TestURLEditEndsUntilFixedSilence(t *testing.T) {
 }
 
 func TestRecentKeepsTheLastPollsPerTarget(t *testing.T) {
+	t.Parallel()
 	svc, st, _, now := newService(t)
 	ctx := context.Background()
 	_ = st.Targets().CreateTarget(ctx, &store.Target{ID: "a", Name: "KyVault", URL: "https://a/", IntervalSec: 30, Enabled: true})

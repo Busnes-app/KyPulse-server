@@ -79,7 +79,7 @@ func TestBackchannelLogoutEndsTheSSOLogin(t *testing.T) {
 	t.Setenv("KYPULSE_KYSIGNON_ISSUER", idp.URL)
 	t.Setenv("KYPULSE_KYSIGNON_CLIENT_ID", "pulse")
 	t.Setenv("KYPULSE_SSO_AUTO_PROVISION", "true")
-	srv, st, _ := setupTestServer(t)
+	srv, st, _ := setupTestServerFromEnv(t)
 
 	ended := sessionCookie(t, ssoLogin(srv, idp, "alice", "sid-a1"))
 	kept := sessionCookie(t, ssoLogin(srv, idp, "alice", "sid-a2"))

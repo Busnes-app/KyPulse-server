@@ -185,13 +185,24 @@ func TestInterruptedSnapshotLeavesNothingBehind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE ballast (b BLOB)`); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
 		t.Fatal(err)
 	}
-	for range 48 { // 48 MiB: under the capsule member cap, large enough to interrupt mid-copy
-		if _, err := db.Exec(`INSERT INTO ballast VALUES (randomblob(1048576))`); err != nil {
+	if _, err := tx.Exec(`CREATE TABLE ballast (b BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for i := range chunk {
+		chunk[i] = byte(i*31 + 17)
+	}
+	for range 24 { // 24 MiB: under the capsule member cap, large enough to interrupt mid-copy
+		if _, err := tx.Exec(`INSERT INTO ballast VALUES (?)`, chunk); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	db.Close()
 
