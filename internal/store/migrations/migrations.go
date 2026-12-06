@@ -384,9 +384,10 @@ ALTER TABLE targets ADD COLUMN cert_track TEXT NOT NULL DEFAULT '';`,
 	},
 }
 
-// lockKey is the Postgres session advisory lock Run holds, so replicas starting together
-// migrate one at a time and each re-reads what the other applied.
-const lockKey int64 = 7345102
+// lockKey is the Postgres session advisory lock Run holds (paired with the current schema
+// hash), so replicas starting together on the same schema migrate one at a time while
+// distinct schemas do not block each other.
+const lockKey int32 = 7345102
 
 // Run executes all pending migrations for the specified database driver and returns the
 // versions it applied in this call, empty when the schema was already current.
@@ -403,12 +404,12 @@ func Run(ctx context.Context, db *sql.DB, driver string) (applied []int, err err
 	}
 	defer conn.Close()
 	if driver == "postgres" {
-		if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+		if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1, hashtext(current_schema()::text))", lockKey); err != nil {
 			return nil, fmt.Errorf("failed to take the migration lock: %w", err)
 		}
 		defer func() {
 			// A connection that may still hold the lock is discarded, never pooled.
-			if _, uerr := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", lockKey); uerr != nil {
+			if _, uerr := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1, hashtext(current_schema()::text))", lockKey); uerr != nil {
 				_ = conn.Raw(func(any) error { return sqldriver.ErrBadConn })
 			}
 		}()
