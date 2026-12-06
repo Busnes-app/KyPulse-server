@@ -14,10 +14,11 @@ import (
 )
 
 func TestForcedPasswordReplacement(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	oldPassword, newPassword := "TemporaryPassword123!", "ReplacementPassword456!"
-	hash, _ := password.Hash(oldPassword)
+	hash := testPasswordHash(t, oldPassword)
 	user := &store.User{ID: "bootstrap", Username: "admin", PasswordHash: hash, Role: "admin", Status: "active", SSOProvider: "local", MustChangePassword: true}
 	if err := st.Users().CreateUser(ctx, user); err != nil {
 		t.Fatal(err)
@@ -126,6 +127,7 @@ func TestForcedPasswordReplacement(t *testing.T) {
 }
 
 func TestPasswordReplacementRequiresSessionAndPost(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	for _, tc := range []struct {
 		method string
@@ -162,6 +164,7 @@ type resetDuringReadStore struct {
 func (s *resetDuringReadStore) Users() store.UserStore { return s.users }
 
 func TestRestrictedSessionCannotInheritClearedFlag(t *testing.T) {
+	t.Parallel()
 	_, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	u := &store.User{ID: "race", Username: "race", PasswordHash: "old", Status: "active", Role: "admin", SSOProvider: "local", MustChangePassword: true}
@@ -189,9 +192,10 @@ func TestRestrictedSessionCannotInheritClearedFlag(t *testing.T) {
 // A local account may change its own password at any time after proving the current one;
 // the change ends every session, the caller's included.
 func TestLocalAccountChangesItsOwnPassword(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
-	hash, _ := password.Hash("CurrentPassword123!")
+	hash := testPasswordHash(t, "CurrentPassword123!")
 	u := &store.User{ID: "user", Username: "user", PasswordHash: hash, Status: "active", Role: "viewer", SSOProvider: "local"}
 	if err := st.Users().CreateUser(ctx, u); err != nil {
 		t.Fatal(err)
@@ -233,6 +237,7 @@ func TestLocalAccountChangesItsOwnPassword(t *testing.T) {
 }
 
 func TestReplacementRefusesFederatedAccounts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, provider string
 		flag           bool
@@ -263,6 +268,7 @@ func TestReplacementRefusesFederatedAccounts(t *testing.T) {
 // Sign-out answers success only once the session row is gone; otherwise it says so and keeps
 // the cookies, so the browser can try again instead of believing it signed out.
 func TestLogoutReportsAFailedRevocation(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	ctx := context.Background()
 	u := &store.User{ID: "user", Username: "user", Status: "active", Role: "viewer", SSOProvider: "local"}

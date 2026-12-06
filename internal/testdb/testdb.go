@@ -12,11 +12,31 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Busnes-app/kypulse-server/internal/config"
 	"github.com/google/uuid"
 )
+
+// pgSlots bounds concurrent Postgres test schemas per test binary so parallel tests
+// across many packages never exhaust Postgres's default max_connections or lock table
+// (max_locks_per_transaction) during simultaneous DDL migrations and DROP SCHEMA CASCADE.
+var (
+	pgSlots = make(chan struct{}, 4)
+	pgHeld  sync.Map // *testing.T -> struct{}
+)
+
+func acquirePGSlot(t *testing.T) {
+	if _, loaded := pgHeld.LoadOrStore(t, struct{}{}); loaded {
+		return
+	}
+	pgSlots <- struct{}{}
+	t.Cleanup(func() {
+		<-pgSlots
+		pgHeld.Delete(t)
+	})
+}
 
 // auditKey mints a per-test chain key; the store refuses to open without one.
 func auditKey(t *testing.T) []byte {
@@ -45,12 +65,17 @@ func Config(t *testing.T) config.DatabaseConfig {
 
 func postgresConfig(t *testing.T, dsn string) config.DatabaseConfig {
 	t.Helper()
+	acquirePGSlot(t)
 
 	// The "pgx" driver is registered by the store package, which every caller imports.
 	admin, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("testdb: open postgres: %v", err)
 	}
+	// Release the admin connection immediately after schema setup so parallel tests do not
+	// pin idle connections against Postgres max_connections.
+	admin.SetMaxOpenConns(1)
+	admin.SetMaxIdleConns(0)
 
 	schema := "t_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if _, err := admin.ExecContext(context.Background(), "CREATE SCHEMA "+schema); err != nil {
@@ -69,8 +94,10 @@ func postgresConfig(t *testing.T, dsn string) config.DatabaseConfig {
 	}
 
 	return config.DatabaseConfig{
-		Driver:   "postgres",
-		DSN:      dsn + sep + "search_path=" + schema,
-		AuditKey: auditKey(t),
+		Driver:       "postgres",
+		DSN:          dsn + sep + "search_path=" + schema,
+		MaxOpenConns: 5,
+		MaxIdleConns: 1,
+		AuditKey:     auditKey(t),
 	}
 }

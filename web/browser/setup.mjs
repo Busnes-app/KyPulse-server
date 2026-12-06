@@ -1,7 +1,7 @@
 import { request, expect } from '@playwright/test';
 
-export default async function setup(config) {
-  const api = await request.newContext({ baseURL: config.projects[0].use.baseURL });
+export async function setupServer(baseURL) {
+  const api = await request.newContext({ baseURL });
   try {
     await api.get('/');
     const login = await api.post('/api/auth/login', { data: { username: 'admin', password: 'BrowserInitial123!' } });
@@ -18,4 +18,8 @@ export default async function setup(config) {
     expect(changed.ok(), JSON.stringify(state)).toBe(true);
     expect(changed.headers()['content-type']).toContain('application/json');
   } finally { await api.dispose(); }
+}
+
+export default async function setup(config) {
+  await setupServer(config.projects[0].use.baseURL);
 }

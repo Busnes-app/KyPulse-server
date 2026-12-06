@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Busnes-app/ky-primitives/password"
 	"github.com/Busnes-app/kypulse-server/internal/api"
 	"github.com/Busnes-app/kypulse-server/internal/auth"
 	"github.com/Busnes-app/kypulse-server/internal/store"
@@ -50,7 +49,7 @@ func sessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 
 func createLocalUser(t *testing.T, st store.Store, id, username, status string) {
 	t.Helper()
-	hash, _ := password.Hash("SuperSecretPass123!")
+	hash := testPasswordHash(t, "SuperSecretPass123!")
 	if err := st.Users().CreateUser(context.Background(), &store.User{
 		ID: id, Username: username, PasswordHash: hash, Role: store.RoleViewer, Status: status, SSOProvider: "local",
 	}); err != nil {
@@ -61,6 +60,7 @@ func createLocalUser(t *testing.T, st store.Store, id, username, status string) 
 // Unknown accounts, wrong passwords and disabled accounts with a wrong password must be
 // indistinguishable; only the correct password may learn an account is disabled.
 func TestLoginDoesNotEnumerateAccounts(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	createLocalUser(t, st, "usr_live", "live", "active")
 	createLocalUser(t, st, "usr_off", "off", "inactive")
@@ -102,6 +102,7 @@ func TestLoginDoesNotEnumerateAccounts(t *testing.T) {
 // limiter must not reset the window, a locked client answers like any other rejection, and
 // the owner signing in from another address is never locked out by someone else's guesses.
 func TestLoginPerAccountWindow(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	createLocalUser(t, st, "usr_target", "target", "active")
 	for i := 1; i <= 10; i++ {
@@ -127,6 +128,7 @@ func TestLoginPerAccountWindow(t *testing.T) {
 
 // A provider name with no implementation must not switch the CAPTCHA off.
 func TestUnimplementedCaptchaProviderFailsClosed(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	cfg.Captcha.Provider = "turnstile"
 	createLocalUser(t, st, "usr_cap", "cap", "active")
@@ -137,6 +139,7 @@ func TestUnimplementedCaptchaProviderFailsClosed(t *testing.T) {
 
 // Login windows carry caller-chosen addresses, so their map is bounded.
 func TestLoginWindowsAreBounded(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	for i := 0; i < api.AttemptsCapForTest+100; i++ {
 		api.SpendLoginForTest(srv, "login-user:usr_x@"+strconv.Itoa(i))
@@ -148,6 +151,7 @@ func TestLoginWindowsAreBounded(t *testing.T) {
 
 // The account window counts failures only: a user signing in often is never locked out.
 func TestLoginAccountWindowIgnoresSuccess(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	createLocalUser(t, st, "usr_busy", "busy", "active")
 	for i := 1; i <= 12; i++ {
@@ -159,6 +163,7 @@ func TestLoginAccountWindowIgnoresSuccess(t *testing.T) {
 
 // One IPv6 host holds a whole /64; rotating addresses inside it must not buy fresh windows.
 func TestLoginLimiterKeysIPv6ByPrefix(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	for i := 1; i <= 20; i++ {
 		if w := loginFrom(t, srv, fmt.Sprintf("[2001:db8:aa:bb::%x]:1", i), "nobody", "x"); w.Code == http.StatusTooManyRequests {
@@ -175,6 +180,7 @@ func TestLoginLimiterKeysIPv6ByPrefix(t *testing.T) {
 
 // Login is CSRF-exempt, so a cross-site form posting text/plain must not reach it.
 func TestCSRFExemptRoutesRequireJSON(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	createLocalUser(t, st, "usr_form", "form", "active")
 	for _, path := range []string{"/api/auth/login"} {
@@ -201,6 +207,7 @@ func TestCSRFExemptRoutesRequireJSON(t *testing.T) {
 
 // A flood of refused logins from one client leaves a bounded trail.
 func TestFailedLoginAuditIsBounded(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	for i := 0; i < 30; i++ {
 		loginFrom(t, srv, "192.0.2.77:1", "nobody", "x")
@@ -218,6 +225,7 @@ func TestFailedLoginAuditIsBounded(t *testing.T) {
 // The ingest route throttles each client before the token lookup and never writes one audit
 // row per refused request.
 func TestIngestLimitsClientsBeforeAuthentication(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	last := 0
 	for i := 0; i < 601; i++ {
@@ -343,7 +351,7 @@ func TestKySignOnCallbackHardening(t *testing.T) {
 	t.Setenv("KYPULSE_KYSIGNON_ISSUER", idp.URL)
 	t.Setenv("KYPULSE_KYSIGNON_CLIENT_ID", "pulse")
 	t.Setenv("KYPULSE_SSO_AUTO_PROVISION", "true")
-	srv, st, _ := setupTestServer(t)
+	srv, st, _ := setupTestServerFromEnv(t)
 	ctx := context.Background()
 
 	// The IdP's error body stays in the server log, and the verifier and nonce are spent.

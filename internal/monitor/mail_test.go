@@ -83,6 +83,7 @@ func downOnce(t *testing.T, svc *monitor.Service, st store.Store) {
 }
 
 func TestAlertGoesToWebhookAndKyPost(t *testing.T) {
+	t.Parallel()
 	fake := &kypostFake{}
 	svc, st, poster := mailService(t, true, fake)
 	if err := svc.Mail.Save(context.Background(), monitor.MailConfig{OwnerID: "u_sso", Recipients: []string{"ops@example.com"}}); err != nil {
@@ -103,6 +104,7 @@ func TestAlertGoesToWebhookAndKyPost(t *testing.T) {
 }
 
 func TestKyPostRefusalIsRecordedWithoutAddresses(t *testing.T) {
+	t.Parallel()
 	fake := &kypostFake{codes: []int{409}, reply: `{"error":"x","code":"recipient_unconfirmed"}`}
 	svc, st, _ := mailService(t, false, fake)
 	if err := svc.Mail.Save(context.Background(), monitor.MailConfig{OwnerID: "u_sso", Recipients: []string{"ops@example.com"}}); err != nil {
@@ -130,6 +132,7 @@ func TestKyPostRefusalIsRecordedWithoutAddresses(t *testing.T) {
 }
 
 func TestKyPostRetriesAnOutageThenSends(t *testing.T) {
+	t.Parallel()
 	fake := &kypostFake{codes: []int{503, 202}}
 	svc, st, _ := mailService(t, false, fake)
 	_ = svc.Mail.Save(context.Background(), monitor.MailConfig{OwnerID: "u_sso", Recipients: []string{"ops@example.com"}})
@@ -140,6 +143,7 @@ func TestKyPostRetriesAnOutageThenSends(t *testing.T) {
 }
 
 func TestKyPostOwnerMustSignInThroughKyIdentity(t *testing.T) {
+	t.Parallel()
 	fake := &kypostFake{}
 	svc, st, _ := mailService(t, false, fake)
 	_ = svc.Mail.Save(context.Background(), monitor.MailConfig{OwnerID: "u_local", Recipients: []string{"ops@example.com"}})
@@ -153,6 +157,7 @@ func TestKyPostOwnerMustSignInThroughKyIdentity(t *testing.T) {
 }
 
 func TestMailConfigValidate(t *testing.T) {
+	t.Parallel()
 	ok := monitor.MailConfig{OwnerID: "u", Recipients: []string{" Ops@Example.com "}}
 	if err := ok.Validate(); err != nil || ok.Recipients[0] != "ops@example.com" {
 		t.Fatalf("%v %v", err, ok.Recipients)

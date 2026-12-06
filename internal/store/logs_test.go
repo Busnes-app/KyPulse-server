@@ -22,6 +22,7 @@ func newLogTestStore(t *testing.T) *SQLStore {
 }
 
 func TestEvictAgeBoundaryAndSharedBudget(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
 	rows := []RetainedRow{
 		{"log", 3, now, 50},
@@ -46,6 +47,7 @@ func TestEvictAgeBoundaryAndSharedBudget(t *testing.T) {
 }
 
 func TestConcurrentLogUsageAndPrune(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -94,6 +96,7 @@ func TestConcurrentLogUsageAndPrune(t *testing.T) {
 }
 
 func TestExpireSourceCodes(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	now := time.Now().UTC()
 	for _, code := range []struct {
@@ -120,6 +123,7 @@ func TestExpireSourceCodes(t *testing.T) {
 }
 
 func TestSizePruneAcrossPages(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	now := time.Now().UTC()
 	batch := LogBatch{Logs: make([]LogLine, 300)}
@@ -149,6 +153,7 @@ func usage(t *testing.T, s *SQLStore) int64 {
 	return n
 }
 func TestLogAtomicityAndAccounting(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newLogTestStore(t)
 	now := time.Now().UTC()
@@ -209,6 +214,7 @@ func TestLogAtomicityAndAccounting(t *testing.T) {
 	}
 }
 func TestLogPagesFiltersAndRetention(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newLogTestStore(t)
 	now := time.Now().UTC()
@@ -255,6 +261,7 @@ func TestLogPagesFiltersAndRetention(t *testing.T) {
 	}
 }
 func TestLogsSurviveTargetDeletionAndAgePrune(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newLogTestStore(t)
 	now := time.Now().UTC()
@@ -305,6 +312,7 @@ func TestLogsSurviveTargetDeletionAndAgePrune(t *testing.T) {
 }
 
 func TestLogUsageAcrossAgeAndSizePruning(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newLogTestStore(t)
 	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
@@ -352,6 +360,7 @@ func logTestTime(t *testing.T, value string) time.Time {
 }
 
 func TestLogAndActivityTimestampZones(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, event, from, to string }{
 		{"offset event", "2026-09-27T08:00:00-04:00", "2026-09-27T11:59:00Z", "2026-09-27T12:01:00Z"},
 		{"offset bounds", "2026-09-27T12:00:00Z", "2026-09-27T07:59:00-04:00", "2026-09-27T08:01:00-04:00"},
@@ -394,6 +403,7 @@ func TestLogAndActivityTimestampZones(t *testing.T) {
 }
 
 func TestLogAndActivityPruneTimestampZones(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, received, now string }{
 		{"offset receipt", "2026-09-20T13:59:00+02:00", "2026-09-27T12:00:00Z"},
 		{"offset prune bound", "2026-09-20T11:59:00Z", "2026-09-27T08:00:00-04:00"},

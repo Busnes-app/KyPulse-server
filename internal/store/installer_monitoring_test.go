@@ -31,6 +31,7 @@ func monitoringBundle(t *testing.T) (config.InstallerBundle, string) {
 }
 
 func TestInstallerMonitoringOwnedCheckResumeAndDrift(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	b, token := monitoringBundle(t)
@@ -100,6 +101,7 @@ func mapValues(m map[string]string) []string {
 }
 
 func TestInstallerMonitoringForeignCollisionAtomicRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	b, token := monitoringBundle(t)
@@ -140,6 +142,7 @@ func TestInstallerMonitoringForeignCollisionAtomicRollback(t *testing.T) {
 }
 
 func TestInstallerMonitoringMissingOwnedObjectsAndChangedCredentialRefused(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"target-name", "target-delete", "credential", "setup-id", "source-scope"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()

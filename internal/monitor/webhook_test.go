@@ -2,6 +2,7 @@ package monitor_test
 
 import (
 	"context"
+	"crypto/rand"
 	"strings"
 	"testing"
 	"time"
@@ -15,12 +16,14 @@ import (
 
 func testStore(t *testing.T) (*config.Config, store.Store) {
 	t.Helper()
-	t.Setenv("KYPULSE_DATA_DIR", t.TempDir())
-	cfg, err := config.LoadFromEnv()
-	if err != nil {
+	encKey := make([]byte, 32)
+	if _, err := rand.Read(encKey); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Database = testdb.Config(t)
+	cfg := &config.Config{
+		Database: testdb.Config(t),
+		Security: config.SecurityConfig{EncryptionKey: encKey},
+	}
 	st, err := store.Open(context.Background(), cfg.Database)
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +33,7 @@ func testStore(t *testing.T) (*config.Config, store.Store) {
 }
 
 func TestWebhookIsSealedAtRest(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg, st := testStore(t)
 	w, err := monitor.NewWebhooks(cfg, st.Settings())
@@ -72,6 +76,7 @@ func TestWebhookIsSealedAtRest(t *testing.T) {
 }
 
 func TestDeliveryStatusRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg, st := testStore(t)
 	w, _ := monitor.NewWebhooks(cfg, st.Settings())

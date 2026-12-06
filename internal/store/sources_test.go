@@ -11,6 +11,7 @@ import (
 )
 
 func TestSourceClaimSingleUseAndAttribution(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newLogTestStore(t)
 	now := time.Now().UTC()
@@ -72,6 +73,7 @@ func TestSourceClaimSingleUseAndAttribution(t *testing.T) {
 }
 
 func TestSourceCodeExpiryAndTarget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newLogTestStore(t)
 	now := time.Now().UTC()
@@ -110,6 +112,7 @@ func TestSourceCodeExpiryAndTarget(t *testing.T) {
 }
 
 func TestSourceClaimExpiresWhileWaitingForUsageLock(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	st := newLogTestStore(t)

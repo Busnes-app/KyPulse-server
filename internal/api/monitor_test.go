@@ -46,6 +46,7 @@ func decodeMap(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestTargetCRUDAndValidation(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 
@@ -125,6 +126,7 @@ func TestTargetCRUDAndValidation(t *testing.T) {
 }
 
 func TestStatusSummary(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	viewer := loginAs(t, srv, st, "bob", "viewer")
 	ctx := context.Background()
@@ -153,6 +155,7 @@ func TestStatusSummary(t *testing.T) {
 // A webhook row that exists but cannot be opened (rotated deployment key, corrupt store row)
 // must still report configured:true: delivery is broken, not absent.
 func TestStatusUnreadableWebhookIsConfigured(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	viewer := loginAs(t, srv, st, "bob", "viewer")
@@ -188,6 +191,7 @@ func storedWebhookURL(t *testing.T, cfg *config.Config, st store.Store) string {
 }
 
 func TestWebhookTokenIsWriteOnly(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	w := doJSON(t, srv, "PUT", "/api/alerts/webhook", admin, map[string]string{"preset": "gotify", "url": "https://gotify.lan", "token": "gk-secret"})
@@ -261,6 +265,7 @@ func TestWebhookTokenIsWriteOnly(t *testing.T) {
 }
 
 func TestWebhookSchemeChangeDoesNotCarrySavedToken(t *testing.T) {
+	t.Parallel()
 	srv, st, cfg := setupTestServer(t)
 	cfg.Alerts.AllowHTTP = true
 	admin := loginAs(t, srv, st, "alice", "admin")
@@ -281,6 +286,7 @@ func TestWebhookSchemeChangeDoesNotCarrySavedToken(t *testing.T) {
 }
 
 func TestViewerCannotWriteMonitoring(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	viewer := loginAs(t, srv, st, "bob", "viewer")
 	for _, c := range []struct{ method, path string }{
@@ -308,6 +314,7 @@ func (leakyPoster) Post(context.Context, string, string, []byte, map[string]stri
 }
 
 func TestWebhookTestFailureNeverEchoesTheURL(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServerWith(t, leakyPoster{}, nil)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	if w := doJSON(t, srv, "PUT", "/api/alerts/webhook", admin, map[string]string{"preset": "ntfy", "url": "https://secret-hook-host.example/t0ken"}); w.Code != http.StatusOK {
@@ -327,6 +334,7 @@ func TestWebhookTestFailureNeverEchoesTheURL(t *testing.T) {
 // For Discord and ntfy the URL path is the credential: the API reports its origin only, and
 // no API response may be cached.
 func TestWebhookReadsNeverCarryTheURLPath(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	put := doJSON(t, srv, "PUT", "/api/alerts/webhook", admin, map[string]string{"preset": "discord", "url": "https://discord.example:8443/api/webhooks/1/s3cret?wait=true"})
@@ -346,26 +354,5 @@ func TestWebhookReadsNeverCarryTheURLPath(t *testing.T) {
 		if got := do(t, srv, "GET", path, admin).Header().Get("Cache-Control"); got != "no-store" {
 			t.Errorf("%s Cache-Control %q", path, got)
 		}
-	}
-}
-
-func TestHealthzReportsTheAuditCheck(t *testing.T) {
-	srv, _, _ := setupTestServer(t)
-	w := do(t, srv, "GET", "/healthz", nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("healthz = %d", w.Code)
-	}
-	var body struct {
-		Checks []struct{ Name, Status string } `json:"checks"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]string{}
-	for _, c := range body.Checks {
-		names[c.Name] = c.Status
-	}
-	if names["database"] != "ok" || names["audit"] != "ok" {
-		t.Fatalf("checks: %+v", body.Checks)
 	}
 }

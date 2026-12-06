@@ -23,6 +23,7 @@ import (
 // KyIdentity's suiteWebhook signs with syncauth v1 and posts a SCIM user; both the suite
 // route and the legacy path must apply it and revoke sessions on loss of availability.
 func TestInstallerDirectorySyncAuthRevokesAndRestores(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, st, cfg := setupTestServer(t)
 	cfg.Server.AppURL = "https://pulse.example.test"

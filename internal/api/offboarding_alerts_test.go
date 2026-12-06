@@ -13,6 +13,7 @@ import (
 )
 
 func TestOffboardingAlertPairingAndIngestBoundary(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	ctx := context.Background()
 	target := &store.Target{ID: "bridge", Name: "Offboarding bridge", URL: "https://bridge.example/healthz", Enabled: true}

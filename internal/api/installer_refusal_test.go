@@ -14,6 +14,7 @@ import (
 
 // The installer CLI shows only a generic refusal; the server log carries the reason.
 func TestInstallerRefusalIsLogged(t *testing.T) {
+	t.Parallel()
 	_, st, cfg := setupTestServer(t)
 	var buf bytes.Buffer
 	lg, err := logging.New(logging.Config{App: "kypulse", Out: &buf})

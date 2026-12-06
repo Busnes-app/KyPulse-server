@@ -15,6 +15,7 @@ import (
 )
 
 func TestIngestReceiptCapabilitySourceBoundary(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, source := pairedLogSource(t, st)
 	request := func(headers http.Header) *httptest.ResponseRecorder {
@@ -50,6 +51,7 @@ func TestIngestReceiptCapabilitySourceBoundary(t *testing.T) {
 }
 
 func TestOffboardAuditRelayNative(t *testing.T) {
+	t.Parallel()
 	installer := os.Getenv("KYQ_TEST_INSTALLER_RELAY_ROOT")
 	if installer == "" {
 		t.Skip("explicit isolated installer fixture")

@@ -185,16 +185,16 @@ func (u *userStore) ensureUsernameIndex(ctx context.Context) error {
 	return err
 }
 
-// usernameLockKey serialises username writes on PostgreSQL, whose read committed check
-// would otherwise let two transactions both see a name free while the index is absent.
-// SQLite runs one connection, so writes are serial already.
-const usernameLockKey int64 = 7345103
+// usernameLockKey serialises username writes per schema on PostgreSQL, whose read
+// committed check would otherwise let two transactions both see a name free while the
+// index is absent. SQLite runs one connection, so writes are serial already.
+const usernameLockKey int32 = 7345103
 
 func (u *userStore) lockUsernames(ctx context.Context, tx *sql.Tx) error {
 	if u.store.driver != "postgres" {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", usernameLockKey)
+	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1, hashtext(current_schema()::text))", usernameLockKey)
 	return err
 }
 
@@ -205,11 +205,11 @@ func (u *userStore) lockUsernamesOn(ctx context.Context, conn *sql.Conn) (unlock
 	if u.store.driver != "postgres" {
 		return func() {}, nil
 	}
-	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", usernameLockKey); err != nil {
+	if _, err := conn.ExecContext(ctx, "SELECT pg_advisory_lock($1, hashtext(current_schema()::text))", usernameLockKey); err != nil {
 		return nil, err
 	}
 	return func() {
-		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", usernameLockKey); err != nil {
+		if _, err := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1, hashtext(current_schema()::text))", usernameLockKey); err != nil {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}, nil

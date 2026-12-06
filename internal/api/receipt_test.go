@@ -13,6 +13,7 @@ import (
 )
 
 func TestIngestSequencedReceipt(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	token, source := pairedLogSource(t, st)
 	body := "{\"line\":\"{\\\"seq\\\":1,\\\"hash\\\":\\\"audit\\\",\\\"action\\\":\\\"offboard\\\",\\\"fields\\\":[]}\"}\n"

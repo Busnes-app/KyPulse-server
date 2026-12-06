@@ -8,6 +8,7 @@ import (
 )
 
 func TestActivityBursts(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)

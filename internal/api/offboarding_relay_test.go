@@ -34,6 +34,7 @@ func (p *offboardingPoster) Post(_ context.Context, _ string, _ string, body []b
 }
 
 func TestOffboardFailureRelayNative(t *testing.T) {
+	t.Parallel()
 	installer := os.Getenv("KYQ_TEST_INSTALLER_RELAY_ROOT")
 	if installer == "" {
 		t.Skip("explicit isolated installer failure fixture")

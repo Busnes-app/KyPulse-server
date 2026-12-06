@@ -60,6 +60,7 @@ func emptyAudit(u string) *egress.Response {
 }
 
 func TestCollectionSharedLinkInclusiveReplayAndAuditMapping(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	stamp := "2026-09-27T12:00:00.123456789Z"
 	fetches := 0
@@ -116,6 +117,7 @@ func TestCollectionSharedLinkInclusiveReplayAndAuditMapping(t *testing.T) {
 }
 
 func TestPairingChangeWhileRequestBlockedPreventsImport(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"save", "replace", "unpair"} {
 		t.Run(change, func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
@@ -166,6 +168,7 @@ func TestPairingChangeWhileRequestBlockedPreventsImport(t *testing.T) {
 }
 
 func TestLegacyPairingGenerationStableAndReplaced(t *testing.T) {
+	t.Parallel()
 	s, _ := collectionService(t, collectionHTTP{})
 	legacy := Config{URL: "https://yard.lan", Token: "legacy", OrganizationID: "org"}
 	data, _ := json.Marshal(legacy)
@@ -191,6 +194,7 @@ func TestLegacyPairingGenerationStableAndReplaced(t *testing.T) {
 }
 
 func TestAuditPagesCommitBeforeFailureAndCapTick(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	failAfter := int64(200)
 	var cursors []int64
@@ -233,6 +237,7 @@ func TestAuditPagesCommitBeforeFailureAndCapTick(t *testing.T) {
 }
 
 func TestOldAuditArrayAndContainerFailureRemainIndependent(t *testing.T) {
+	t.Parallel()
 	failLogs := true
 	h := collectionHTTP{get: func(_ context.Context, u string, _ map[string]string) (*egress.Response, error) {
 		if strings.Contains(u, "/logs?") {
@@ -278,6 +283,7 @@ func TestOldAuditArrayAndContainerFailureRemainIndependent(t *testing.T) {
 }
 
 func TestCappedNoticeDoesNotBecomeActivity(t *testing.T) {
+	t.Parallel()
 	stamp := "2026-09-27T12:00:00Z "
 	h := collectionHTTP{get: func(_ context.Context, u string, _ map[string]string) (*egress.Response, error) {
 		if strings.Contains(u, "/audit?") {
@@ -297,6 +303,7 @@ func TestCappedNoticeDoesNotBecomeActivity(t *testing.T) {
 }
 
 func TestCollectionCancellationJoinsIndependentInventory(t *testing.T) {
+	t.Parallel()
 	entered := make(chan struct{})
 	first := true
 	h := collectionHTTP{get: func(ctx context.Context, u string, _ map[string]string) (*egress.Response, error) {
@@ -337,6 +344,7 @@ func TestCollectionCancellationJoinsIndependentInventory(t *testing.T) {
 }
 
 func TestImportFailureLeavesCursor(t *testing.T) {
+	t.Parallel()
 	s, st := collectionService(t, collectionHTTP{})
 	cfg, _, _ := s.Pairing.Load(context.Background())
 	key := cursorKey(cfg, "logs", "ep", "ct")
@@ -352,6 +360,7 @@ func TestImportFailureLeavesCursor(t *testing.T) {
 }
 
 func TestLogOverflowKeepsCursorAndImportedAuditShape(t *testing.T) {
+	t.Parallel()
 	oversized := false
 	h := collectionHTTP{get: func(_ context.Context, u string, _ map[string]string) (*egress.Response, error) {
 		if strings.Contains(u, "/audit?") {

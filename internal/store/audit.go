@@ -25,9 +25,10 @@ const anchorKey = "audit_anchor"
 // genesisHash is the predecessor of the first record, the anchor of an empty log.
 const genesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
-// auditLockKey is the Postgres transaction-scoped advisory lock every append takes before
-// reading the anchor, so appends from separate processes on one database run one at a time.
-const auditLockKey int64 = 7345101
+// auditLockKey is the Postgres transaction-scoped advisory lock every append takes (paired
+// with the current schema hash) before reading the anchor, so appends from separate
+// processes on one schema run one at a time.
+const auditLockKey int32 = 7345101
 
 // auditWriteBudget bounds one append. The audit write is not the caller's to cancel: a
 // dropped connection must not lose the row for the action it already performed.
@@ -308,7 +309,7 @@ func (a *auditStore) follow(ctx context.Context, tx *sql.Tx) (*auditchain.Chain,
 	// out busy_timeout, where a deferred transaction that read first fails with BUSY_SNAPSHOT.
 	lock, args := "UPDATE server_settings SET key = key WHERE 0", []any(nil)
 	if a.store.driver == "postgres" {
-		lock, args = "SELECT pg_advisory_xact_lock($1)", []any{auditLockKey}
+		lock, args = "SELECT pg_advisory_xact_lock($1, hashtext(current_schema()::text))", []any{auditLockKey}
 	}
 	if _, err := tx.ExecContext(ctx, lock, args...); err != nil {
 		return nil, err

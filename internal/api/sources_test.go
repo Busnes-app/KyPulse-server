@@ -17,6 +17,7 @@ import (
 )
 
 func TestLogSourceBoundaryRefusalsAudited(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "auditadmin", "admin")
 	viewer := loginAs(t, srv, st, "auditviewer", "viewer")
@@ -106,6 +107,7 @@ func TestLogSourceBoundaryRefusalsAudited(t *testing.T) {
 }
 
 func TestLogSourcePairingRoutes(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "sourceadmin", "admin")
 	viewer := loginAs(t, srv, st, "sourceviewer", "viewer")
@@ -222,6 +224,7 @@ func TestLogSourcePairingRoutes(t *testing.T) {
 }
 
 func TestLogSourceClaimLimiterIgnoresForgedProxy(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	for i := 0; i < 6; i++ {
 		r := httptest.NewRequest("POST", "/api/log-sources/claim", strings.NewReader(`{"pairing_code":"000000","name":"host"}`))
@@ -244,6 +247,7 @@ func TestLogSourceClaimLimiterIgnoresForgedProxy(t *testing.T) {
 }
 
 func TestLogSourceClaimGlobalLimiter(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	for i := 0; i < 31; i++ {
 		r := httptest.NewRequest("POST", "/api/log-sources/claim", strings.NewReader(`{"pairing_code":"000000","name":"host"}`))
@@ -263,6 +267,7 @@ func TestLogSourceClaimGlobalLimiter(t *testing.T) {
 
 // One client past its own limit must not spend the global budget everyone else pairs from.
 func TestLogSourceClaimRefusedClientDoesNotSpendGlobalBudget(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	claim := func(addr string) int {
 		r := httptest.NewRequest("POST", "/api/log-sources/claim", strings.NewReader(`{"pairing_code":"000000","name":"host"}`))
@@ -291,6 +296,7 @@ func TestLogSourceClaimRefusedClientDoesNotSpendGlobalBudget(t *testing.T) {
 }
 
 func TestLogSourceClaimRequiresJSONContentType(t *testing.T) {
+	t.Parallel()
 	srv, _, _ := setupTestServer(t)
 	r := httptest.NewRequest("POST", "/api/log-sources/claim", strings.NewReader(`{"pairing_code":"000000","name":"host"}`))
 	r.Header.Set("Content-Type", "text/plain")

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixture.mjs';
 import { THEME_CATALOG } from '../src/ky-ui/themes.js';
 
 // The filled danger button's label must read on its fill for every suite palette, as the

@@ -16,11 +16,9 @@ import (
 
 	"github.com/Busnes-app/ky-primitives/logging"
 	"github.com/Busnes-app/kypulse-server/internal/api"
-	"github.com/Busnes-app/kypulse-server/internal/config"
 	"github.com/Busnes-app/kypulse-server/internal/egress"
 	"github.com/Busnes-app/kypulse-server/internal/kyyard"
 	"github.com/Busnes-app/kypulse-server/internal/store"
-	"github.com/Busnes-app/kypulse-server/internal/testdb"
 )
 
 // fakeYard answers by URL suffix; copied from internal/kyyard's own test fixture. token is
@@ -106,12 +104,7 @@ func monitorFixture(t *testing.T) (*api.Server, store.Store, *http.Cookie, *http
 // existing pairing ahead of an HTTP call.
 func serverWithYard(t *testing.T, yardHTTP kyyard.HTTP) (*api.Server, store.Store, *kyyard.Service) {
 	t.Helper()
-	t.Setenv("KYPULSE_DATA_DIR", t.TempDir())
-	cfg, _ := config.LoadFromEnv()
-	db := testdb.Config(t)
-	db.DataDir = cfg.Database.DataDir
-	cfg.Database = db
-	cfg.Captcha.Provider = "none"
+	cfg := newTestConfig(t, false)
 
 	st, err := store.Open(context.Background(), cfg.Database)
 	if err != nil {
@@ -140,6 +133,7 @@ func monitorFixtureWithYard(t *testing.T) (*api.Server, store.Store, *http.Cooki
 }
 
 func TestKyYardStatusUnpairedAndPairRefusals(t *testing.T) {
+	t.Parallel()
 	srv, _, admin, viewer := monitorFixture(t)
 	s := decodeMap(t, do(t, srv, "GET", "/api/kyyard", viewer))
 	if s["paired"] != false {
@@ -165,6 +159,7 @@ func TestKyYardStatusUnpairedAndPairRefusals(t *testing.T) {
 }
 
 func TestKyYardPairUnpairAndFacts(t *testing.T) {
+	t.Parallel()
 	srv, st, admin, viewer, fake, yard := monitorFixtureWithYard(t)
 	w := doJSON(t, srv, "POST", "/api/kyyard/pair", admin, map[string]any{"url": "https://yard.lan", "pairing_code": "123456"})
 	if w.Code != http.StatusOK {
@@ -239,6 +234,7 @@ func TestKyYardPairUnpairAndFacts(t *testing.T) {
 }
 
 func TestKyYardPairReplacesAnExistingPairing(t *testing.T) {
+	t.Parallel()
 	srv, st, admin, _, _, _ := monitorFixtureWithYard(t)
 	first := doJSON(t, srv, "POST", "/api/kyyard/pair", admin, map[string]any{"url": "https://yard.lan", "pairing_code": "123456"})
 	if first.Code != http.StatusOK {
@@ -270,6 +266,7 @@ func TestKyYardPairReplacesAnExistingPairing(t *testing.T) {
 // TestKyYardClaimErrorMapping pins the status, body and audit row for each way a claim can
 // fail before a token is even issued.
 func TestKyYardClaimErrorMapping(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		code       int
@@ -333,6 +330,7 @@ func TestKyYardClaimErrorMapping(t *testing.T) {
 // (the fake stands in for the real egress.Client's dial/read errors): 502, reason from the
 // egress vocabulary, and an audited failure naming that reason.
 func TestKyYardPairTransportErrorIsBadGateway(t *testing.T) {
+	t.Parallel()
 	fake := &fakeYard{err: errors.New("dial tcp 10.0.0.5:443: connect: connection refused")}
 	srv, st, _ := setupTestServerWith(t, nil, fake)
 	admin := loginAs(t, srv, st, "alice", "admin")
@@ -364,6 +362,7 @@ func TestKyYardPairTransportErrorIsBadGateway(t *testing.T) {
 // is wrapped in a *url.Error the way the real egress.Client's http.Client wraps a failed
 // dial, so this also proves errors.Is unwraps through it.
 func TestKyYardPairRefusesADialTimeAddress(t *testing.T) {
+	t.Parallel()
 	fake := &fakeYard{err: &url.Error{Op: "Post", URL: "https://yard.lan/api/service-tokens/claim", Err: egress.ErrRefusedAddress}}
 	srv, st, _ := setupTestServerWith(t, nil, fake)
 	admin := loginAs(t, srv, st, "alice", "admin")
@@ -402,12 +401,7 @@ func (s *toggleFailSettings) SetSetting(ctx context.Context, key, val string) er
 // store is a toggleFailSettings: writes succeed until the test flips fail on.
 func serverWithToggleableKyYardSave(t *testing.T, yardHTTP kyyard.HTTP) (*api.Server, store.Store, *toggleFailSettings) {
 	t.Helper()
-	t.Setenv("KYPULSE_DATA_DIR", t.TempDir())
-	cfg, _ := config.LoadFromEnv()
-	db := testdb.Config(t)
-	db.DataDir = cfg.Database.DataDir
-	cfg.Database = db
-	cfg.Captcha.Provider = "none"
+	cfg := newTestConfig(t, false)
 
 	st, err := store.Open(context.Background(), cfg.Database)
 	if err != nil {
@@ -436,6 +430,7 @@ func serverWithToggleableKyYardSave(t *testing.T, yardHTTP kyyard.HTTP) (*api.Se
 // with the pairing already there. Save must run first; Clear and Adopt only follow a Save
 // that actually succeeded.
 func TestKyYardPairSaveFailureIsAuditedAndReported(t *testing.T) {
+	t.Parallel()
 	fake := pairedYard()
 	srv, st, settings := serverWithToggleableKyYardSave(t, fake)
 	admin := loginAs(t, srv, st, "alice", "admin")
@@ -488,6 +483,7 @@ func TestKyYardPairSaveFailureIsAuditedAndReported(t *testing.T) {
 // PullNow at all -- Clear, Save, Adopt and a non-blocking Kick -- so the request must return
 // promptly even while a pull is genuinely in flight and holding pullMu.
 func TestKyYardPairDoesNotBlockOnALoopPull(t *testing.T) {
+	t.Parallel()
 	fake := pairedYard()
 	started := make(chan struct{})
 	release := make(chan struct{})

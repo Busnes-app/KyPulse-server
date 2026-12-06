@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixture.mjs';
 
 test('desktop to phone resizing keeps the current navigation item visible', async ({ page }, testInfo) => {
   test.skip(testInfo.project.use.viewport.width < 1280, 'starts in the desktop layout');
@@ -26,7 +26,7 @@ test('desktop to phone resizing keeps the current navigation item visible', asyn
   expect(await page.evaluate(() => scrollY)).toBe(600);
 });
 
-test('phone navigation keeps the current row visible after the font loads', async ({ page, browser }, testInfo) => {
+test('phone navigation keeps the current row visible after the font loads', async ({ page, browser, baseURL }, testInfo) => {
   test.skip(testInfo.project.use.viewport.width > 390, 'phone layout only');
   await page.goto('/');
   await page.getByLabel('Username').fill('admin');
@@ -43,7 +43,7 @@ test('phone navigation keeps the current row visible after the font loads', asyn
   try {
     const coldPage = await context.newPage();
     await coldPage.route('**/fonts/Space_Grotesk/*.ttf', async route => { await fontGate; await route.continue(); });
-    await coldPage.goto('http://127.0.0.1:5391/#/logs', { waitUntil: 'domcontentloaded' });
+    await coldPage.goto(`${baseURL}/#/logs`, { waitUntil: 'domcontentloaded' });
     const nav = coldPage.getByRole('navigation', { name: 'Primary' });
     await expect(nav.locator('[aria-current="page"]')).toHaveText('Logs');
     await expect.poll(() => coldPage.evaluate(() => document.fonts.status)).toBe('loading');

@@ -33,6 +33,7 @@ func stepUpCode(w *httptest.ResponseRecorder) (code, method string) {
 
 // Q2 A: a local admin creates a pairing code only with the current password.
 func TestPairingRequiresTheCurrentPassword(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	for _, body := range []string{`{}`, `{"password":"wrong-password-123"}`} {
@@ -93,7 +94,7 @@ func TestPairingRequiresAKyIdentityStepUp(t *testing.T) {
 	t.Setenv("KYPULSE_KYSIGNON_ISSUER", idp.URL)
 	t.Setenv("KYPULSE_KYSIGNON_CLIENT_ID", "pulse")
 	t.Setenv("KYPULSE_SSO_AUTO_PROVISION", "true")
-	srv, _, _ := setupTestServer(t)
+	srv, _, _ := setupTestServerFromEnv(t)
 	idp.role = "admin"
 
 	plain := sessionCookie(t, ssoLogin(srv, idp, "ann", "sid-plain"))
@@ -130,6 +131,7 @@ func TestPairingRequiresAKyIdentityStepUp(t *testing.T) {
 // Wrong current passwords on change-password spend the same window as the pairing step-up,
 // so a stolen session gets five guesses across both routes, not five a minute forever.
 func TestChangePasswordSharesTheStepUpWindow(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	change := func(current string) int {
@@ -158,6 +160,7 @@ func TestChangePasswordSharesTheStepUpWindow(t *testing.T) {
 // Step-up refusals are summarised per client, not one audit row per request, and wrong
 // passwords from one client leave another client's window open.
 func TestStepUpRefusalsAreSummarisedAndPerClient(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	before := len(auditRows(t, st, "admin.log_pairing"))

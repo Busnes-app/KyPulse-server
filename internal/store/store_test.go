@@ -26,6 +26,7 @@ func newTestStore(t *testing.T) store.Store {
 }
 
 func TestUserStoreLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -108,6 +109,7 @@ func TestUserStoreLifecycle(t *testing.T) {
 }
 
 func TestSessionStoreLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -151,6 +153,7 @@ func TestSessionStoreLifecycle(t *testing.T) {
 }
 
 func TestAuditAndSettings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -182,6 +185,7 @@ func TestAuditAndSettings(t *testing.T) {
 }
 
 func TestDeleteSettingIsIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -196,6 +200,7 @@ func TestDeleteSettingIsIdempotent(t *testing.T) {
 }
 
 func TestUserRoleIsAdminOrViewer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -222,6 +227,7 @@ func TestUserRoleIsAdminOrViewer(t *testing.T) {
 
 // Replicas starting together on one Postgres database must not race each other's migrations.
 func TestConcurrentOpenMigratesOnce(t *testing.T) {
+	t.Parallel()
 	cfg := testdb.Config(t)
 	if cfg.Driver != "postgres" {
 		t.Skip("the migration lock is Postgres-only")
@@ -244,6 +250,7 @@ func TestConcurrentOpenMigratesOnce(t *testing.T) {
 }
 
 func TestEndSSOSessionFencesTheSID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	user := &store.User{ID: uuid.NewString(), Username: "carol", Role: store.RoleViewer, Status: "active"}
@@ -286,6 +293,7 @@ func TestEndSSOSessionFencesTheSID(t *testing.T) {
 }
 
 func TestEndSSOSubjectFencesTheSubject(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := newTestStore(t)
 	user := &store.User{ID: uuid.NewString(), Username: "dave", Role: store.RoleViewer, Status: "active", SSOProvider: "kysignon", SSOSubject: "dave"}

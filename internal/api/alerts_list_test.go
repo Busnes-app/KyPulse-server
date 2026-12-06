@@ -12,6 +12,7 @@ import (
 
 // /api/alerts pages by id: next_before_id leads to the older page, and 0 means no more.
 func TestListAlertsKeysetPages(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	viewer := loginAs(t, srv, st, "vera", "viewer")
 	ctx := context.Background()

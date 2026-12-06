@@ -31,6 +31,7 @@ func pairedLink(k *kypostAnswer) *kypost.Link {
 }
 
 func TestKyPostChannelHiddenWithoutKyIdentity(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	body := decodeMap(t, do(t, srv, "GET", "/api/alerts/kypost", admin))
@@ -43,6 +44,7 @@ func TestKyPostChannelHiddenWithoutKyIdentity(t *testing.T) {
 }
 
 func TestKyPostChannelSetTestAndRefusal(t *testing.T) {
+	t.Parallel()
 	k := &kypostAnswer{code: 409, reply: `{"error":"x","code":"recipient_unconfirmed"}`}
 	srv, st, _ := setupTestServerLinked(t, nil, nil, pairedLink(k))
 	ctx := context.Background()
@@ -107,6 +109,7 @@ func TestKyPostChannelSetTestAndRefusal(t *testing.T) {
 }
 
 func TestKyPostChannelRecipientsNeverReachSettings(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServerLinked(t, nil, nil, pairedLink(&kypostAnswer{code: 202}))
 	admin := loginAs(t, srv, st, "alice", "admin")
 	_ = st.Users().CreateUser(context.Background(), &store.User{ID: "u_ops", Username: "ops", Role: "admin", Status: "active", SSOProvider: "kysignon", SSOSubject: "s"})

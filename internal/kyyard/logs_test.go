@@ -22,6 +22,7 @@ func (f collectionHTTP) Post(context.Context, string, string, []byte, map[string
 }
 
 func TestLogsTextNoticeAndEscaping(t *testing.T) {
+	t.Parallel()
 	stamp := "2026-09-27T12:00:00.123Z"
 	h := collectionHTTP{get: func(_ context.Context, raw string, headers map[string]string) (*egress.Response, error) {
 		u, _ := url.Parse(raw)
@@ -39,6 +40,7 @@ func TestLogsTextNoticeAndEscaping(t *testing.T) {
 }
 
 func TestLogBounds(t *testing.T) {
+	t.Parallel()
 	stamp := "2026-09-27T12:00:00Z "
 	p, err := parseLogs([]byte(strings.Repeat(stamp+"x\n", 1001)), "")
 	if err != nil || len(p.Lines) != 1000 || !p.Capped || !strings.Contains(p.Notice, "history may be incomplete") {
@@ -55,6 +57,7 @@ func TestLogBounds(t *testing.T) {
 }
 
 func TestAuditCursorValidation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		body   string
 		reason string
@@ -81,6 +84,7 @@ func TestAuditCursorValidation(t *testing.T) {
 }
 
 func TestNoticeBoundsAndMalformedDelimiter(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{"--- kyyard token: ---", strings.Repeat("--- kyyard token:  ---\n", 10000)} {
 		page, err := parseLogs([]byte(body), "token")
 		if err != nil || len(page.Notice) > 16384 {
@@ -90,6 +94,7 @@ func TestNoticeBoundsAndMalformedDelimiter(t *testing.T) {
 }
 
 func TestInvalidUTF8BeforeLineCapPreservesFollowingText(t *testing.T) {
+	t.Parallel()
 	raw := strings.Repeat("a", 8000) + "\xff" + strings.Repeat("b", 9000)
 	page, err := parseLogs([]byte("2026-09-27T12:00:00Z "+raw), "")
 	if err != nil || len(page.Lines) != 1 || !page.Lines[0].Truncated || !strings.Contains(page.Lines[0].Line, "bbbb") {

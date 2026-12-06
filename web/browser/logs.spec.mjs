@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixture.mjs';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { execFileSync } from 'node:child_process';

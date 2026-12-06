@@ -9,6 +9,7 @@ import (
 )
 
 func TestImportedAtomicCursorCAS(t *testing.T) {
+	t.Parallel()
 	s := newLogTestStore(t)
 	ctx := context.Background()
 	logs := s.Logs()

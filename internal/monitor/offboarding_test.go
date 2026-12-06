@@ -57,6 +57,7 @@ func waitOffboarding(t *testing.T, st store.Store, reason string) *store.TargetE
 }
 
 func TestOffboardingDurableDeliveryAndCancellationResume(t *testing.T) {
+	t.Parallel()
 	cfg, st := testStore(t)
 	webhooks, err := monitor.NewWebhooks(cfg, st.Settings())
 	if err != nil {
@@ -107,8 +108,10 @@ func TestOffboardingDurableDeliveryAndCancellationResume(t *testing.T) {
 }
 
 func TestOffboardingDeliveryHonorsSettingsAndSafeFailure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"silenced", "paused", "unconfigured", "unreadable", "rejected_403"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			cfg, st := testStore(t)
 			webhooks, err := monitor.NewWebhooks(cfg, st.Settings())
 			if err != nil {

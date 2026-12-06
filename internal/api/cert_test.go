@@ -11,6 +11,7 @@ import (
 )
 
 func TestTLSTargetValidation(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	for _, bad := range []map[string]any{
@@ -55,6 +56,7 @@ func TestTLSTargetValidation(t *testing.T) {
 }
 
 func TestCertificatesListSortsBySoonestExpiry(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -92,6 +94,7 @@ func TestCertificatesListSortsBySoonestExpiry(t *testing.T) {
 }
 
 func TestCertThresholds(t *testing.T) {
+	t.Parallel()
 	srv, st, _ := setupTestServer(t)
 	admin := loginAs(t, srv, st, "alice", "admin")
 	for _, bad := range []map[string]any{{"warn_days": 7, "critical_days": 7}, {"warn_days": 500, "critical_days": 7}, {"warn_days": 21, "critical_days": 0}, {"warn_days": "x"}} {
