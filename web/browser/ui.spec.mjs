@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixture.mjs';
 
 // Relative luminance of a computed colour: rgb() channels are 0-255, color(srgb …) 0-1.
 const luminance = color => {

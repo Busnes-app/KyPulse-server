@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixture.mjs';
 
 const version = readFileSync(new URL('../../internal/appversion/VERSION', import.meta.url), 'utf8').trim();
 

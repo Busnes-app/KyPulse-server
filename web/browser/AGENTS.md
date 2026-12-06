@@ -10,7 +10,7 @@ This directory owns test setup, disposable server launch and UI assertions. The 
 
 ## Local Contracts
 
-- Never reuse a development or production server. Launch the compiled `.browser/server` with a minimal environment and an owned temporary data directory; remove that directory on exit.
+- Never reuse a development or production server. `fixture.mjs` and `server.mjs` launch one compiled `.browser/server` per project worker on an ephemeral loopback port with a minimal environment (`PUSH_RELAY_URL=`/`APNS_RELAY_URL=` cleared) and an owned temporary data directory, running the four viewport/scheme projects in parallel and removing each directory on exit.
 - Use loopback only, with `KYPULSE_APP_URL` matching the test origin. Bootstrap credentials are disposable test values, not deployment defaults.
 - `server.mjs` sets `KYPULSE_ALERT_ALLOW_HTTP=true` because the fake webhook in `monitor.spec.mjs` is plain HTTP. It also enables `KYPULSE_KYYARD_ALLOW_HTTP` for the owned fake KyYard in `logs.spec.mjs`; these are test-only relaxations.
 - Test light/dark at 390px and 1280px, using real authentication and API state. Do not disable service workers, relax CSP/CSRF, or substitute mocked responses.
