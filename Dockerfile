@@ -28,7 +28,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -o kypulse ./cmd/server
 
 # The directories the runtime image needs; it has no shell to make them with.
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS dirs
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS dirs
 RUN mkdir -p /out/data /out/backups /out/secrets && chmod 700 /out/data /out/backups /out/secrets
 
 # Stage 3: Minimal Production Container. Distroless static: CA certificates, tzdata, no shell.
