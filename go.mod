@@ -4,12 +4,12 @@ go 1.27.5
 
 require (
 	github.com/Busnes-app/ky-primitives v0.13.1
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	golang.org/x/oauth2 v0.38.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
 )
 
