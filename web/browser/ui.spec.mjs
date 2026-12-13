@@ -114,7 +114,7 @@ test('production CSP, worker, themes, keyboard and responsive shell', async ({ p
   await page.reload();
   await expect(mode('Keystone', 'Dark')).toBeChecked();
   // A light named palette has no product CSS block: hover and selection come from its own palette.
-  await mode('Ky', 'Light').check();
+  await mode('Damson', 'Light').check();
   const idle = nav.getByRole('link').first();
   await idle.hover();
   const hovered = await idle.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
