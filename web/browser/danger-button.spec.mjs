@@ -1,10 +1,10 @@
 import { test, expect } from './fixture.mjs';
-import { THEME_CATALOG } from '../src/ky-ui/themes.js';
+import { catalogForBrand } from '../src/ky-ui/themes.js';
 
 // The filled danger button's label must read on its fill for every suite palette, as the
 // screen shows it: pixels from a screenshot, so hover opacity and focus are included. The
 // control is the real Delete on a disabled synthetic app; it is never clicked.
-const SUITE = THEME_CATALOG.filter(t => !t.id.startsWith('busnes-')).map(t => t.id);
+const SUITE = catalogForBrand().filter(t => !t.id.startsWith('busnes-')).map(t => t.id);
 
 // Fill = the most common pixel; label = the pixel that contrasts most with it. The clip stays
 // inside the rounded corners, so the page behind the button is never sampled.

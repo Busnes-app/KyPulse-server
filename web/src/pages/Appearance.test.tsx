@@ -36,14 +36,14 @@ describe('Appearance', () => {
     expect(root.dataset.scheme).toBe('dark');
   });
 
-  it('keeps earlier saved IDs: paper is Nord Light, base patina is Ky Dark, cyber resets to Busnes', () => {
+  it('keeps earlier saved IDs: paper is Nord Light, Forest is Forest Dark, cyber resets to Busnes', () => {
     saved('paper');
     const { unmount } = render(<Appearance />);
     expect(mode('Nord', 'Light').checked).toBe(true);
     unmount();
-    saved('patina');
+    saved('Forest');
     render(<Appearance />);
-    expect(mode('Ky', 'Dark').checked).toBe(true);
+    expect(mode('Forest', 'Dark').checked).toBe(true);
     cleanup();
     saved('cyber');
     render(<Appearance />);
@@ -52,11 +52,11 @@ describe('Appearance', () => {
 
   it('saves a fixed half and a pair following the OS, then clears colours for Busnes; the switcher agrees', () => {
     render(<><ThemeSwitcher /><Appearance /></>);
-    fireEvent.click(mode('Ocean', 'Dark'));
-    expect(screen.getByLabelText('Color theme')).toHaveProperty('value', 'ocean');
-    expect(localStorage.getItem('ky_theme')).toBe('ocean');
-    expect(root.dataset.theme).toBe('ocean');
-    expect(root.style.getPropertyValue('--bg')).toBe('#0f1b24');
+    fireEvent.click(mode('Keystone', 'Dark'));
+    expect(screen.getByLabelText('Color theme')).toHaveProperty('value', 'keystone-dark');
+    expect(localStorage.getItem('ky_theme')).toBe('keystone-dark');
+    expect(root.dataset.theme).toBe('keystone-dark');
+    expect(root.style.getPropertyValue('--bg')).toBe('#13141f');
     expect(root.style.colorScheme).toBe('dark');
     fireEvent.click(mode('Forest', 'Match system'));
     expect(localStorage.getItem('ky_theme')).toBe('forest-pair');

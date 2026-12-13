@@ -102,17 +102,17 @@ test('production CSP, worker, themes, keyboard and responsive shell', async ({ p
   const mode = (pair, label) => picker.getByRole('group', { name: pair }).getByRole('radio', { name: label });
   await expect(picker.getByRole('radio')).toHaveCount(18);
   await expect(mode('Busnes', 'Match system')).toBeChecked();
-  await mode('Ocean', 'Light').check();
+  await mode('Keystone', 'Light').check();
   await page.keyboard.press('ArrowRight');
-  await expect(mode('Ocean', 'Dark')).toBeChecked();
-  await expect(mode('Ocean', 'Dark')).toBeFocused();
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(15, 27, 36)');
+  await expect(mode('Keystone', 'Dark')).toBeChecked();
+  await expect(mode('Keystone', 'Dark')).toBeFocused();
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(19, 20, 31)');
   // The selected segment carries a check and a single focus ring.
   await expect(picker.locator('.appearance-mode', { has: page.locator('input:checked') }).locator('svg')).toHaveCount(1);
   await expect(picker.locator('.appearance-mode', { has: page.locator('input:checked') })).toHaveCSS('outline-style', 'solid');
   await fits(page);
   await page.reload();
-  await expect(mode('Ocean', 'Dark')).toBeChecked();
+  await expect(mode('Keystone', 'Dark')).toBeChecked();
   // A light named palette has no product CSS block: hover and selection come from its own palette.
   await mode('Ky', 'Light').check();
   const idle = nav.getByRole('link').first();
@@ -129,7 +129,7 @@ test('production CSP, worker, themes, keyboard and responsive shell', async ({ p
   await expect(page.locator('body')).toHaveCSS('background-color', testInfo.project.use.colorScheme === 'dark' ? 'rgb(24, 35, 38)' : 'rgb(248, 246, 240)');
   // Light named palettes must keep status text readable against both app surfaces.
   const statusContrast = [];
-  for (const id of ['light-matter', 'white-cliffs', 'forest-light', 'polished-ky', 'paper']) {
+  for (const id of ['light-matter', 'keystone-light', 'forest-light', 'damson-light', 'paper']) {
     await theme(page, id).check();
     statusContrast.push(...await page.evaluate((theme) => {
       const root = document.documentElement;
