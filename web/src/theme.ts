@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { readChoice, saveChoice, watchChoice } from './ky-ui/theme';
-import { SYSTEM_THEME, THEME_PAIRS, applyThemeVariables, findPair, findTheme } from './ky-ui/themes';
+import { SYSTEM_THEME, pairsForBrand, applyThemeVariables, findPair, findTheme } from './ky-ui/themes';
 // Busnes.app defaults; explicit choices are local to this browser under `ky_theme`. The saved
 // value is `system` (Busnes following the OS), a pair ID (that pair following the OS) or a half
 // ID (a fixed mode). Earlier IDs and aliases resolve to their half; removed ones to `system`.
 const KEY = 'ky_theme';
-export const THEME_CHOICES = THEME_PAIRS.map((pair) => ({
+export const THEME_CHOICES = pairsForBrand().map((pair) => ({
   pair,
   choices: [
     { mode: 'system', label: 'Match system', value: pair.id === 'busnes-pair' ? SYSTEM_THEME.id : pair.id },
