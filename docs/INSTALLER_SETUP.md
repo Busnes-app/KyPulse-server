@@ -42,13 +42,26 @@ directory revision does, below).
 KyIdentity's `suiteWebhook` connector delivers offboarding to `POST /api/installer/directory`
 (`/api/sso/kysignon/sync` also accepts it). Deliveries must carry a ky-primitives `syncauth` v1
 signature under the `directorySecretFile` key and a SCIM user whose `meta.version` is the
-sender's revision. Only installer-owned identities are touched, and each one's last applied
-revision is fenced, so a stale or conflicting delivery is refused (422) and a retry of the
-applied one is a no-op; `user.mfa_reset` is acknowledged without change. An identity that is unassigned (`active:false`), deactivated, deleted,
-or an administrator no longer holding `kypulse.admin` (or the global `admin` role) becomes
-inactive, and its sessions and pending MFA challenges end in the same transaction. A later
-assigned revision restores sign-in. Roles never change through the directory, so a viewer is
-never promoted. The pre-release KySignOn format (`hex(HMAC-SHA256(body))` in
+sender's revision. The last applied revision of each person is fenced, so a stale or
+conflicting delivery is refused (422) and a retry of the applied one is a no-op;
+`user.mfa_reset` is acknowledged without change. An identity that is unassigned
+(`active:false`), deactivated, deleted, or an administrator no longer holding `kypulse.admin`
+(or the global `admin` role) becomes inactive, and its sessions and pending MFA challenges end in
+the same transaction. A later assigned revision restores sign-in. The role of an installer-owned
+identity never changes through the directory, so a viewer is never promoted.
+
+Accounts a KyIdentity sign-in created follow the same deliveries, matched by subject only; if an
+older install holds several accounts of one subject, all of them do. They differ in one point: an
+administrator who loses the role becomes a viewer and is signed out, instead of inactive. A
+delivery never grants administrator; the next sign-in does. The removal of a person KyPulse has no
+account for is acknowledged (204), and a login KyIdentity issued before it is refused. The
+assignment of such a person is acknowledged when sign-in creates accounts
+(`KYPULSE_SSO_AUTO_PROVISION`) and refused (422) when it does not, because they could not sign in.
+Deliveries reach these accounts only if KyIdentity has a connector for KyPulse, signing with
+`KYPULSE_KYSIGNON_HMAC_SECRET`. A connector paired again starts at revision 1, so its deliveries
+are refused until they pass the revision applied last.
+
+The pre-release KySignOn format (`hex(HMAC-SHA256(body))` in
 `X-KySignOn-Signature`, no revision) is retired: `/api/sso/kysignon/sync` answers it 410
 `directory_format_retired` and changes nothing; any other non-`v1=` signature, or none, is 401. KyIdentity 0.4.0 and later send syncauth v1. A delivery the database could not confirm is answered 503 with nothing changed, so KyIdentity retries it.
 

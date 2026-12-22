@@ -41,7 +41,7 @@ func TestDirectoryUnreadRowCountIsTemporary(t *testing.T) {
 
 	unread := errors.New("row count unavailable")
 	restore := store.SetDirectoryRowsAffectedForTest(func(sql.Result) (int64, error) { return 0, unread })
-	err = st.ApplyInstallerDirectory(ctx, update)
+	err = st.ApplyDirectory(ctx, update)
 	restore()
 	if !errors.Is(err, unread) || errors.Is(err, store.ErrDirectoryRefused) {
 		t.Fatalf("an unread row count answered %v; want the read error, not a refusal", err)
@@ -59,7 +59,7 @@ func TestDirectoryUnreadRowCountIsTemporary(t *testing.T) {
 		t.Fatalf("the failed delivery wrote audit: %d -> %d %v", auditBefore, after, err)
 	}
 
-	if err = st.ApplyInstallerDirectory(ctx, update); err != nil {
+	if err = st.ApplyDirectory(ctx, update); err != nil {
 		t.Fatalf("the retried delivery: %v", err)
 	}
 	if u, err := st.Users().GetUserBySSO(ctx, "kysignon", "daily-sub"); err != nil || u.Status != "inactive" {

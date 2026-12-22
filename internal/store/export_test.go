@@ -2,7 +2,7 @@ package store
 
 import "database/sql"
 
-// SetDirectoryRowsAffectedForTest replaces how ApplyInstallerDirectory reads its update's row
+// SetDirectoryRowsAffectedForTest replaces how ApplyDirectory reads its update's row
 // count, so a test can make the read fail. Tests that use it must not run in parallel.
 func SetDirectoryRowsAffectedForTest(f func(sql.Result) (int64, error)) (restore func()) {
 	old := directoryRowsAffected

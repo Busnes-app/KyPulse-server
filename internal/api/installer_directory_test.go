@@ -136,8 +136,13 @@ func TestInstallerDirectorySyncAuthRevokesAndRestores(t *testing.T) {
 	if code := owner(); code != 401 {
 		t.Fatal("admin without the admin role kept its session", code)
 	}
-	if code := deliver(suite, key, "user.updated", "foreign-sub", 1, false, ""); code != 422 {
-		t.Fatal("foreign identity", code)
+	// Setup turns account creation at sign-in off, so an assigned person it did not name cannot
+	// sign in and the sender must see that. Their removal has nothing to remove.
+	if code := deliver(suite, key, "user.created", "foreign-sub", 1, true, ""); code != 422 {
+		t.Fatal("assigned person without an account", code)
+	}
+	if code := deliver(suite, key, "user.updated", "foreign-sub", 1, false, ""); code != 204 {
+		t.Fatal("removal of a person without an account", code)
 	}
 
 	// A store error that is not a refusal (as when the update's row count cannot be read) is a
@@ -162,6 +167,6 @@ func TestInstallerDirectorySyncAuthRevokesAndRestores(t *testing.T) {
 // unavailableDirectory fails every directory delivery with an error that is not a refusal.
 type unavailableDirectory struct{ store.Store }
 
-func (unavailableDirectory) ApplyInstallerDirectory(context.Context, store.DirectoryUpdate) error {
+func (unavailableDirectory) ApplyDirectory(context.Context, store.DirectoryUpdate) error {
 	return errors.New("row count unavailable")
 }

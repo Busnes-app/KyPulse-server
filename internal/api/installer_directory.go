@@ -17,7 +17,8 @@ import (
 const directoryMaxBody = 64 << 10
 
 // handleInstallerDirectory accepts KyIdentity suite-directory deliveries signed with
-// ky-primitives syncauth v1 under the installer's directory secret.
+// ky-primitives syncauth v1 under the directory secret, for installer-owned and sign-in-created
+// accounts alike.
 func (s *Server) handleInstallerDirectory(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -70,9 +71,10 @@ func (s *Server) handleInstallerDirectory(w http.ResponseWriter, r *http.Request
 		admin = admin || role.Value == "kypulse.admin" || role.Value == store.RoleAdmin
 	}
 	sum := sha256.Sum256(append([]byte(event.Type+"\x00"), raw...))
-	err = s.store.ApplyInstallerDirectory(r.Context(), store.DirectoryUpdate{
+	err = s.store.ApplyDirectory(r.Context(), store.DirectoryUpdate{
 		Issuer: issuer, Subject: res.ID, Event: event.Type, Digest: hex.EncodeToString(sum[:]),
 		Revision: revision, Assigned: res.Active != nil && *res.Active, Admin: admin,
+		RolesSent: res.Roles != nil, Provisions: s.config.SSO.AutoProvision,
 	})
 	switch {
 	case errors.Is(err, store.ErrDirectoryRefused):

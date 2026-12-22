@@ -143,12 +143,12 @@ INSERT INTO users (
 	}
 	defer tx.Rollback()
 	// Refuse a case variant of a taken name even where existing duplicates keep the
-	// case-insensitive unique index from being created.
+	// case-insensitive unique index from being created, and a second account of one SSO subject.
 	if err := u.lockUsernames(ctx, tx); err != nil {
 		return err
 	}
 	var taken int
-	if err := tx.QueryRowContext(ctx, u.store.rebind(`SELECT COUNT(1) FROM users WHERE LOWER(username) = LOWER(?)`), user.Username).Scan(&taken); err != nil {
+	if err := tx.QueryRowContext(ctx, u.store.rebind(`SELECT COUNT(1) FROM users WHERE LOWER(username) = LOWER(?) OR (sso_subject <> '' AND sso_provider = ? AND sso_subject = ?)`), user.Username, user.SSOProvider, user.SSOSubject).Scan(&taken); err != nil {
 		return err
 	}
 	if taken > 0 {
@@ -297,7 +297,7 @@ SELECT id, username, email, display_name, password_hash, role, status,
        sso_provider, sso_subject, totp_secret_enc, totp_enabled,
        recovery_codes_hash, push_device_id, must_change_password,
        totp_last_counter, created_at, updated_at, last_login_at
-FROM users WHERE sso_provider = ? AND sso_subject = ?
+FROM users WHERE sso_provider = ? AND sso_subject = ? ORDER BY created_at, id LIMIT 1
 `)
 	return u.scanUser(u.store.db.QueryRowContext(ctx, q, provider, subject))
 }
@@ -556,13 +556,19 @@ func (s *sessionStore) EndSSOSession(ctx context.Context, sid string, fenceUntil
 	return err
 }
 
+// fenceSubject refuses the subject's logins issued before cutoff until fenceUntil. It is keyed by
+// subject, not user, so it also stops a first login that is still provisioning.
+func (s *SQLStore) fenceSubject(ctx context.Context, q dbtx, provider, subject string, cutoff, fenceUntil time.Time) error {
+	_, err := q.ExecContext(ctx, s.rebind(`INSERT INTO sso_subject_logouts (provider, subject, cutoff, expires_at) VALUES (?, ?, ?, ?)
+ON CONFLICT (provider, subject) DO UPDATE SET cutoff = excluded.cutoff, expires_at = excluded.expires_at WHERE sso_subject_logouts.cutoff < excluded.cutoff`), provider, subject, cutoff.UTC(), fenceUntil.UTC())
+	return err
+}
+
 func (s *sessionStore) EndSSOSubject(ctx context.Context, provider, subject string, cutoff, fenceUntil time.Time) error {
 	if _, err := s.store.db.ExecContext(ctx, s.store.rebind(`DELETE FROM sso_subject_logouts WHERE expires_at <= ?`), time.Now().UTC()); err != nil {
 		return err
 	}
-	// Keyed by subject, not user, so it also fences a first login that is still provisioning.
-	if _, err := s.store.db.ExecContext(ctx, s.store.rebind(`INSERT INTO sso_subject_logouts (provider, subject, cutoff, expires_at) VALUES (?, ?, ?, ?)
-ON CONFLICT (provider, subject) DO UPDATE SET cutoff = excluded.cutoff, expires_at = excluded.expires_at WHERE sso_subject_logouts.cutoff < excluded.cutoff`), provider, subject, cutoff.UTC(), fenceUntil.UTC()); err != nil {
+	if err := s.store.fenceSubject(ctx, s.store.db, provider, subject, cutoff, fenceUntil); err != nil {
 		return err
 	}
 	_, err := s.store.db.ExecContext(ctx, s.store.rebind(`DELETE FROM sessions WHERE created_at < ? AND user_id IN (SELECT id FROM users WHERE sso_provider = ? AND sso_subject = ?)`), cutoff.UTC(), provider, subject)
