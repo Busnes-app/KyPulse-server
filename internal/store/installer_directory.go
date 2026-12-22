@@ -14,14 +14,14 @@ import (
 )
 
 // DirectoryUpdate is one verified KyIdentity suite-directory delivery about one person.
-// Revision is the sender's monotonic per-resource revision; Digest binds its body. RolesSent is
+// Pairing identifies the connector that signed it. Revision is that connector's monotonic
+// per-resource revision, which starts again with a new pairing; Digest binds its body. RolesSent is
 // false when the body named no roles at all, which says nothing about them. Provisions is
 // whether a sign-in creates an account for a person KyPulse does not know.
 type DirectoryUpdate struct {
-	Issuer, Subject, Event, Digest string
-	Revision                       uint64
-	Assigned, Admin, RolesSent     bool
-	Provisions                     bool
+	Pairing, Issuer, Subject, Event, Digest string
+	Revision                                uint64
+	Assigned, Admin, RolesSent, Provisions  bool
 }
 
 type directoryFence struct {
@@ -60,7 +60,7 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 		return ErrDirectoryRefused
 	}
 	// Accounts detached by settleSubject have no subject; an empty one must never name them.
-	if u.Subject == "" || u.Revision == 0 || len(u.Digest) != 64 {
+	if u.Pairing == "" || u.Subject == "" || u.Revision == 0 || len(u.Digest) != 64 {
 		return ErrDirectoryRefused
 	}
 	// CreateUser holds this lock while it adds an account. Taken before the snapshot exists, it
@@ -89,12 +89,11 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 	if err != nil {
 		return err
 	}
-	hash := sha256.Sum256([]byte(u.Issuer + "\x00" + u.Subject))
-	// Under "installer.", which the settings route never returns.
-	fenceKey := "installer.directory.subject." + hex.EncodeToString(hash[:])
-	if owned != nil {
-		fenceKey = "installer.directory." + owned.UserID
-	}
+	// Each pairing counts for itself: a connector paired again starts at revision 1, and its
+	// removals must not wait until it passes the old one. Under "installer.", which the settings
+	// route never returns.
+	hash := sha256.Sum256([]byte(u.Pairing + "\x00" + u.Issuer + "\x00" + u.Subject))
+	fenceKey := "installer.directory." + hex.EncodeToString(hash[:])
 	raw, err := s.directorySetting(ctx, tx, fenceKey)
 	if err != nil {
 		return err

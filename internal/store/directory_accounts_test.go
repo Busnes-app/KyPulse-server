@@ -17,7 +17,7 @@ func ssoUser(id, username, subject string) *store.User {
 }
 
 func removal(subject string, revision uint64) store.DirectoryUpdate {
-	return store.DirectoryUpdate{Issuer: "https://identity.test", Subject: subject, Event: "user.deactivated", Digest: strings.Repeat("b", 64), Revision: revision, Provisions: true}
+	return store.DirectoryUpdate{Pairing: "pairing-1", Issuer: "https://identity.test", Subject: subject, Event: "user.deactivated", Digest: strings.Repeat("b", 64), Revision: revision, Provisions: true}
 }
 
 func ssoSession(st store.Store, u *store.User, token string) error {

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Busnes-app/ky-primitives/syncauth"
+	"github.com/Busnes-app/kypulse-server/internal/crypto"
 	"github.com/Busnes-app/kypulse-server/internal/store"
 )
 
@@ -70,9 +71,12 @@ func (s *Server) handleInstallerDirectory(w http.ResponseWriter, r *http.Request
 	for _, role := range res.Roles {
 		admin = admin || role.Value == "kypulse.admin" || role.Value == store.RoleAdmin
 	}
+	// KyIdentity makes a new secret for every pairing, so the secret names the pairing, and a
+	// delivery of an earlier one already failed the signature check above.
+	pairing := crypto.ComputeHMACSHA256([]byte("kypulse directory pairing"), secret)
 	sum := sha256.Sum256(append([]byte(event.Type+"\x00"), raw...))
 	err = s.store.ApplyDirectory(r.Context(), store.DirectoryUpdate{
-		Issuer: issuer, Subject: res.ID, Event: event.Type, Digest: hex.EncodeToString(sum[:]),
+		Pairing: pairing, Issuer: issuer, Subject: res.ID, Event: event.Type, Digest: hex.EncodeToString(sum[:]),
 		Revision: revision, Assigned: res.Active != nil && *res.Active, Admin: admin,
 		RolesSent: res.Roles != nil, Provisions: s.config.SSO.AutoProvision,
 	})

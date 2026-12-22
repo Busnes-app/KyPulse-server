@@ -42,7 +42,7 @@ directory revision does, below).
 KyIdentity's `suiteWebhook` connector delivers offboarding to `POST /api/installer/directory`
 (`/api/sso/kysignon/sync` also accepts it). Deliveries must carry a ky-primitives `syncauth` v1
 signature under the `directorySecretFile` key and a SCIM user whose `meta.version` is the
-sender's revision. The last applied revision of each person is fenced, so a stale or
+sender's revision. The last applied revision of each person is fenced per pairing, so a stale or
 conflicting delivery is refused (422) and a retry of the applied one is a no-op;
 `user.mfa_reset` is acknowledged without change. An identity that is unassigned
 (`active:false`), deactivated, deleted, or an administrator no longer holding `kypulse.admin`
@@ -58,8 +58,11 @@ account for is acknowledged (204), and a login KyIdentity issued before it is re
 assignment of such a person is acknowledged when sign-in creates accounts
 (`KYPULSE_SSO_AUTO_PROVISION`) and refused (422) when it does not, because they could not sign in.
 Deliveries reach these accounts only if KyIdentity has a connector for KyPulse, signing with
-`KYPULSE_KYSIGNON_HMAC_SECRET`. A connector paired again starts at revision 1, so its deliveries
-are refused until they pass the revision applied last.
+`KYPULSE_KYSIGNON_HMAC_SECRET`.
+
+The signing secret identifies the pairing. KyIdentity makes a new one each time KyPulse is paired;
+set it here and restart. From then on the new pairing counts its own revisions from 1, and
+deliveries of the earlier pairing fail the signature check (401).
 
 The pre-release KySignOn format (`hex(HMAC-SHA256(body))` in
 `X-KySignOn-Signature`, no revision) is retired: `/api/sso/kysignon/sync` answers it 410
