@@ -160,6 +160,55 @@ func TestFlushAfterTwoSeconds(t *testing.T) {
 	}
 }
 
+// The end of the input, as on a shutdown signal, sends what is queued at once: here the batch timer
+// never fires, both for a line queued alone and for one that arrives during a request.
+func TestEndOfInputFlushesWithoutTimer(t *testing.T) {
+	line := func(n int) Item {
+		return Item{Record: ingest.Record{Line: "line"}, Position: Position{Kind: "stdin", Input: "stdin", Ordinal: n}}
+	}
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("during a request %v", busy), func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "state")
+			tick := make(chan time.Time, 1)
+			posting, release := make(chan struct{}, 2), make(chan struct{})
+			posts := 0
+			s := Sender{HTTP: postFunc(func([]byte) (*egress.Response, error) {
+				posts++
+				posting <- struct{}{}
+				<-release
+				return &egress.Response{StatusCode: 204}, nil
+			}), StateDir: dir, Token: make([]byte, 32), State: State{URL: "https://example.com", SourceID: "one", Positions: map[string]Position{}}, newTimer: func(time.Duration) <-chan time.Time { return tick }}
+			prepareSender(t, &s)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			input := make(chan Item)
+			finished := make(chan error, 1)
+			go func() { finished <- s.Run(ctx, input) }()
+			want := 1
+			input <- line(1)
+			if busy {
+				want = 2
+				tick <- time.Now() // only the first batch gets one
+				<-posting
+				input <- line(2)
+			}
+			close(input)
+			close(release)
+			select {
+			case err := <-finished:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the queued line waited for the batch timer")
+			}
+			if state, _, err := LoadState(dir); err != nil || posts != want || state.Positions["stdin:stdin"].Ordinal != want {
+				t.Fatalf("%d requests, want %d: %+v %v", posts, want, state, err)
+			}
+		})
+	}
+}
+
 func TestFiveHundredLinesFlushWithoutTimer(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	called := make(chan struct{}, 1)
