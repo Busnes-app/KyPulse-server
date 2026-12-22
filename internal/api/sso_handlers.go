@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -234,11 +236,40 @@ func (s *Server) handleKySignOnSyncWebhook(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := s.kysignon.HandleSyncWebhook(r.Context(), body, sig); err != nil {
-		s.writeError(w, http.StatusUnauthorized, err.Error())
+		s.writeSyncFailure(w, body, err)
 		return
 	}
 
 	s.writeJSON(w, http.StatusOK, map[string]bool{"synced": true})
+}
+
+var evDirectoryUnavailable = logging.DeclareEvent("directory_delivery_unavailable", "directory delivery not applied; answered 503 for a retry", slog.LevelWarn)
+
+var directorySubject = logging.DeclareString("directory_subject")
+
+// writeSyncFailure answers a directory delivery that was not applied. A refusal (signature,
+// secret, timestamp) is 401 and an unreadable payload 400: a retry would be refused again. A
+// name another account holds is 409. Anything else -- the store failing, the account changing
+// while the delivery applied, the same delivery still being applied -- saved nothing and is
+// 503 with Retry-After and a fixed text, which KyIdentity retries; the log names the subject
+// and the error's kind only.
+func (s *Server) writeSyncFailure(w http.ResponseWriter, body []byte, err error) {
+	switch {
+	case errors.Is(err, sso.ErrSyncRefused):
+		s.writeError(w, http.StatusUnauthorized, strings.TrimPrefix(err.Error(), sso.ErrSyncRefused.Error()+": "))
+	case errors.Is(err, sso.ErrSyncInvalid):
+		s.writeError(w, http.StatusBadRequest, "Invalid directory delivery payload")
+	case errors.Is(err, store.ErrAlreadyExists):
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": "The username belongs to another account", "code": "username_taken"})
+	default:
+		var subject struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(body, &subject)
+		s.lg.Log(context.Background(), evDirectoryUnavailable, directorySubject(subject.ID), logging.Err(err))
+		w.Header().Set("Retry-After", "5")
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "KyPulse could not apply this delivery now; try again", "code": "unavailable"})
+	}
 }
 
 // ssoLogoutFence outlives the 5-minute login callback window, so a logout that lands

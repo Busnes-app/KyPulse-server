@@ -15,64 +15,20 @@ import (
 	"github.com/Busnes-app/kypulse-server/internal/testdb"
 )
 
-// sessionDeleteFault makes the database refuse every session deletion until cleared, so the
-// failure happens inside the store's own transaction.
-type sessionDeleteFault struct {
-	db       *sql.DB
-	postgres bool
-}
-
-func newSessionDeleteFault(t *testing.T, cfg config.DatabaseConfig) *sessionDeleteFault {
+// syncOrder reads the subject's recorded delivery order straight from cfg's database.
+func syncOrder(t *testing.T, cfg config.DatabaseConfig, subject string) int64 {
 	t.Helper()
-	f := &sessionDeleteFault{postgres: cfg.Driver == "postgres"}
-	driver := "sqlite"
-	if f.postgres {
-		driver = "pgx"
+	driver, q := "sqlite", `SELECT latest FROM sso_sync_order WHERE provider = 'kysignon' AND subject = ?`
+	if cfg.Driver == "postgres" {
+		driver, q = "pgx", `SELECT latest FROM sso_sync_order WHERE provider = 'kysignon' AND subject = $1`
 	}
 	db, err := sql.Open(driver, cfg.DSN)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	f.db = db
-	return f
-}
-
-func (f *sessionDeleteFault) set(t *testing.T) {
-	t.Helper()
-	stmts := []string{`CREATE TRIGGER refuse_session_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'session delete refused'); END`}
-	if f.postgres {
-		stmts = []string{
-			`CREATE OR REPLACE FUNCTION refuse_session_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'session delete refused'; END $$`,
-			`CREATE TRIGGER refuse_session_delete BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session_delete()`,
-		}
-	}
-	for _, q := range stmts {
-		if _, err := f.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func (f *sessionDeleteFault) clear(t *testing.T) {
-	t.Helper()
-	q := `DROP TRIGGER refuse_session_delete`
-	if f.postgres {
-		q += ` ON sessions`
-	}
-	if _, err := f.db.Exec(q); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f *sessionDeleteFault) order(t *testing.T, subject string) int64 {
-	t.Helper()
-	q := `SELECT latest FROM sso_sync_order WHERE provider = 'kysignon' AND subject = ?`
-	if f.postgres {
-		q = `SELECT latest FROM sso_sync_order WHERE provider = 'kysignon' AND subject = $1`
-	}
+	defer db.Close()
 	var latest int64
-	if err := f.db.QueryRow(q, subject).Scan(&latest); err != nil {
+	if err := db.QueryRow(q, subject).Scan(&latest); err != nil {
 		t.Fatal(err)
 	}
 	return latest
@@ -107,7 +63,6 @@ func TestDirectoryChangeEndsSessionsInTheSameTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer st.Close()
-			fault := newSessionDeleteFault(t, cfg)
 			const secret = "webhook-secret-999"
 			client := sso.NewKySignOnClient(config.SSOConfig{KySignOnHMACSecret: secret}, st)
 			send := func(p sso.KySignOnSyncPayload) error {
@@ -135,21 +90,21 @@ func TestDirectoryChangeEndsSessionsInTheSameTransaction(t *testing.T) {
 
 			change := tc.change(created)
 			change.Timestamp = now - 1
-			fault.set(t)
+			allow := testdb.RefuseSessionDeletes(t, cfg)
 			if err := send(change); err == nil {
 				t.Fatal("a delivery whose session deletion failed was acknowledged")
 			}
 			if u := get(); u.Role != store.RoleViewer || u.Status != "active" {
 				t.Fatalf("a failed delivery saved the profile: %s/%s", u.Role, u.Status)
 			}
-			if got := fault.order(t, "ext-atomic"); got != created.Timestamp {
+			if got := syncOrder(t, cfg, "ext-atomic"); got != created.Timestamp {
 				t.Fatalf("a failed delivery saved its order: %d", got)
 			}
 			if _, err := st.Sessions().GetSession(ctx, old.TokenHash); err != nil {
 				t.Fatalf("a failed delivery ended the session: %v", err)
 			}
 
-			fault.clear(t)
+			allow()
 			if err := send(change); err != nil {
 				t.Fatalf("retry: %v", err)
 			}

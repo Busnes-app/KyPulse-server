@@ -27,7 +27,8 @@ type User struct {
 }
 
 // DirectoryChange is one directory delivery for a provider subject, applied by
-// UserStore.ApplyDirectoryChange. At and Floor order deliveries per subject; at most one of
+// UserStore.ApplyDirectoryChange. At and Floor order deliveries per subject (newer At wins; see
+// Removal for an equal one); at most one of
 // Create, Update and DeleteID is set, and none only records the order.
 type DirectoryChange struct {
 	Provider, Subject string
@@ -39,6 +40,9 @@ type DirectoryChange struct {
 	Update               *User
 	PrevRole, PrevStatus string
 	DeleteID             string
+	// Removal says the delivery ends the subject's access (a deactivation or deletion). At an
+	// equal At it wins over one that does not, and one that does not cannot undo it.
+	Removal bool
 }
 
 // Credentials is what a sign-in checked: a session is granted only while the account still

@@ -21,19 +21,45 @@ type KySignOnClient struct {
 	store  store.Store
 	flow   *oauthFlow
 	mu     sync.Mutex
-	seen   map[[32]byte]time.Time // sync body hash -> end of its timestamp window
+	seen   map[[32]byte]syncSeen // sync body hash -> its window and whether it was applied
 	// applyMu serialises applying deliveries, so the stored per-subject order and the account
 	// change it guards cannot interleave within this process.
 	applyMu sync.Mutex
 	now     func() time.Time // time.Now; tests replace it
+	// beforeApply, when set by a test, runs once a delivery is reserved and before it applies.
+	beforeApply func()
 }
+
+// syncSeen is one remembered delivery: until is the end of its timestamp window, applied says
+// it was applied (a repeat is acknowledged), otherwise it is being applied now.
+type syncSeen struct {
+	until   time.Time
+	applied bool
+}
+
+// Answers HandleSyncWebhook gives besides a store error, which leaves nothing saved and is
+// worth retrying. ErrSyncRefused: the delivery is not one to apply (signature, secret,
+// timestamp, payload) and a retry of it will not change that. ErrSyncBusy: the same delivery is
+// being applied now, or too many are remembered; retry later.
+var (
+	ErrSyncRefused = errors.New("directory delivery refused")
+	ErrSyncBusy    = errors.New("directory delivery busy")
+)
+
+// errSyncApplied is a repeat of a delivery already applied; HandleSyncWebhook acknowledges it.
+var errSyncApplied = errors.New("directory delivery already applied")
+
+// ErrSyncInvalid is a correctly signed delivery whose payload cannot be read.
+var ErrSyncInvalid = errors.New("invalid directory delivery payload")
+
+func syncRefused(why string) error { return fmt.Errorf("%w: %s", ErrSyncRefused, why) }
 
 func NewKySignOnClient(cfg config.SSOConfig, st store.Store) *KySignOnClient {
 	return &KySignOnClient{
 		config: cfg,
 		store:  st,
 		flow:   newOAuthFlow(cfg.KySignOnIssuer, cfg.KySignOnClientID, cfg.KySignOnSecret),
-		seen:   make(map[[32]byte]time.Time),
+		seen:   make(map[[32]byte]syncSeen),
 		now:    time.Now,
 	}
 }
@@ -79,25 +105,32 @@ type KySignOnSyncPayload struct {
 // HandleSyncWebhook processes inbound HMAC-SHA256 signed user updates from KySignOn server.
 func (k *KySignOnClient) HandleSyncWebhook(ctx context.Context, body []byte, signature string) error {
 	if len(k.config.KySignOnHMACSecret) < crypto.MinHMACKeyBytes {
-		return fmt.Errorf("webhook HMAC secret must contain at least %d bytes", crypto.MinHMACKeyBytes)
+		return syncRefused(fmt.Sprintf("webhook HMAC secret must contain at least %d bytes", crypto.MinHMACKeyBytes))
 	}
 
 	if !crypto.VerifyHMACSHA256(body, k.config.KySignOnHMACSecret, signature) {
-		return errors.New("invalid webhook signature")
+		return syncRefused("invalid webhook signature")
 	}
 
 	var payload KySignOnSyncPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return fmt.Errorf("invalid json payload: %w", err)
+		return fmt.Errorf("%w: %w", ErrSyncInvalid, err)
 	}
 	sent := time.Unix(payload.Timestamp, 0)
 	if payload.Timestamp == 0 || k.now().Sub(sent).Abs() > syncWindow {
-		return errors.New("webhook timestamp is missing or expired")
+		return syncRefused("webhook timestamp is missing or expired")
 	}
-	// The payload carries no event ID, so the signed body itself is the replay key.
+	// The payload carries no event ID, so the signed body itself is the replay key. A repeat of
+	// a delivery already applied is acknowledged without applying it again; one still being
+	// applied is busy.
 	key := sha256.Sum256(body)
-	if err := k.reserve(key, sent.Add(syncWindow)); err != nil {
+	if err := k.reserve(key, sent.Add(syncWindow)); errors.Is(err, errSyncApplied) {
+		return nil
+	} else if err != nil {
 		return err
+	}
+	if k.beforeApply != nil {
+		k.beforeApply()
 	}
 	k.applyMu.Lock()
 	defer k.applyMu.Unlock()
@@ -106,7 +139,7 @@ func (k *KySignOnClient) HandleSyncWebhook(ctx context.Context, body []byte, sig
 	now := k.now()
 	if now.Sub(sent) > syncWindow {
 		k.release(key)
-		return errors.New("webhook timestamp is missing or expired")
+		return syncRefused("webhook timestamp is missing or expired")
 	}
 	// The order is stored in the same transaction as the change: a failed apply leaves
 	// neither, so the provider's retry of the same delivery does the whole change, while an
@@ -116,6 +149,7 @@ func (k *KySignOnClient) HandleSyncWebhook(ctx context.Context, body []byte, sig
 		k.release(key) // a failed delivery may be retried
 		return err
 	}
+	k.applied(key)
 	return nil
 }
 
@@ -131,21 +165,33 @@ func (k *KySignOnClient) reserve(key [32]byte, until time.Time) error {
 	now := time.Now()
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if _, dup := k.seen[key]; dup {
-		return errors.New("webhook already delivered")
+	if seen, dup := k.seen[key]; dup {
+		if seen.applied {
+			return errSyncApplied
+		}
+		return fmt.Errorf("%w: this delivery is being applied", ErrSyncBusy)
 	}
 	if len(k.seen) >= syncSeenCap {
-		for h, exp := range k.seen {
-			if now.After(exp) {
+		for h, seen := range k.seen {
+			if now.After(seen.until) {
 				delete(k.seen, h)
 			}
 		}
 		if len(k.seen) >= syncSeenCap {
-			return errors.New("too many webhook deliveries")
+			return fmt.Errorf("%w: too many webhook deliveries", ErrSyncBusy)
 		}
 	}
-	k.seen[key] = until
+	k.seen[key] = syncSeen{until: until}
 	return nil
+}
+
+func (k *KySignOnClient) applied(key [32]byte) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if seen, ok := k.seen[key]; ok {
+		seen.applied = true
+		k.seen[key] = seen
+	}
 }
 
 func (k *KySignOnClient) release(key [32]byte) {
@@ -169,6 +215,7 @@ func (k *KySignOnClient) applySync(ctx context.Context, payload KySignOnSyncPayl
 		return err
 	}
 	change := order
+	change.Removal = payload.Event == "user.deactivated" || payload.Event == "user.deleted" || payload.Status != "" && payload.Status != "active"
 	switch payload.Event {
 	case "user.created", "user.updated", "user.deactivated", "user.deleted":
 		existing, err := k.store.Users().GetUserBySSO(ctx, "kysignon", payload.ID)

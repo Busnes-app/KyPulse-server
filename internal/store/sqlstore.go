@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -373,8 +374,15 @@ func (u *userStore) ApplyDirectoryChange(ctx context.Context, c DirectoryChange)
 	if _, err := tx.ExecContext(ctx, u.store.rebind(`DELETE FROM sso_sync_order WHERE latest < ?`), c.Floor); err != nil {
 		return false, err
 	}
-	res, err := tx.ExecContext(ctx, u.store.rebind(`INSERT INTO sso_sync_order (provider, subject, latest) VALUES (?, ?, ?)
-ON CONFLICT (provider, subject) DO UPDATE SET latest = excluded.latest WHERE sso_sync_order.latest <= excluded.latest`), c.Provider, c.Subject, c.At)
+	removal := 0
+	if c.Removal {
+		removal = 1
+	}
+	// A newer timestamp wins. At an equal one the delivery applies unless the recorded one ended
+	// access and this one does not, so a same-second "active" cannot undo a deactivation.
+	res, err := tx.ExecContext(ctx, u.store.rebind(`INSERT INTO sso_sync_order (provider, subject, latest, removal) VALUES (?, ?, ?, ?)
+ON CONFLICT (provider, subject) DO UPDATE SET latest = excluded.latest, removal = excluded.removal
+WHERE sso_sync_order.latest < excluded.latest OR (sso_sync_order.latest = excluded.latest AND (excluded.removal = 1 OR sso_sync_order.removal = 0))`), c.Provider, c.Subject, c.At, removal)
 	if err != nil {
 		return false, err
 	}
@@ -396,8 +404,8 @@ ON CONFLICT (provider, subject) DO UPDATE SET latest = excluded.latest WHERE sso
 }
 
 // updateDirectoryProfile writes user's name, email, display name, role and status while the
-// row still has prevRole and prevStatus (ErrAlreadyExists once it moved on, or when the new
-// name is a case variant of another user's), and deletes the user's sessions in the same
+// row still has prevRole and prevStatus (ErrConflict once it moved on, ErrAlreadyExists when
+// the new name is a case variant of another user's), and deletes the user's sessions in the same
 // transaction when role or status changes or the account ends up inactive.
 func (u *userStore) updateDirectoryProfile(ctx context.Context, tx *sql.Tx, user *User, prevRole, prevStatus string) error {
 	if !validRole(user.Role) {
@@ -420,14 +428,18 @@ WHERE id = ? AND role = ? AND status = ? AND (username = ? OR NOT EXISTS (
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		var exists int
-		if err := tx.QueryRowContext(ctx, u.store.rebind(`SELECT COUNT(1) FROM users WHERE id = ?`), user.ID).Scan(&exists); err != nil {
-			return err
-		}
-		if exists == 0 {
+		var role, status string
+		err := tx.QueryRowContext(ctx, u.store.rebind(`SELECT role, status FROM users WHERE id = ?`), user.ID).Scan(&role, &status)
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
-		return ErrAlreadyExists
+		if err != nil {
+			return err
+		}
+		if role != prevRole || status != prevStatus {
+			return ErrConflict
+		}
+		return ErrAlreadyExists // the new name is a case variant of another user's
 	}
 	if user.Role != prevRole || user.Status != prevStatus || user.Status != "active" {
 		if _, err := tx.ExecContext(ctx, u.store.rebind(`DELETE FROM sessions WHERE user_id = ?`), user.ID); err != nil {
@@ -471,11 +483,9 @@ func (u *userStore) DeleteUser(ctx context.Context, id string) error {
 	return tx.Commit()
 }
 
-// deleteUser is DeleteUser inside tx; the user's sessions go with the row.
+// deleteUser is DeleteUser inside tx. The user's sessions go with the row by the foreign key,
+// so the row is locked before its sessions, the order a profile update takes too.
 func (u *userStore) deleteUser(ctx context.Context, tx *sql.Tx, id string) error {
-	if _, err := tx.ExecContext(ctx, u.store.rebind(`DELETE FROM sessions WHERE user_id = ?`), id); err != nil {
-		return err
-	}
 	res, err := tx.ExecContext(ctx, u.store.rebind("DELETE FROM users WHERE id = ?"), id)
 	if err != nil {
 		return err

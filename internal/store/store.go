@@ -9,8 +9,10 @@ import (
 )
 
 var (
-	ErrNotFound       = errors.New("record not found")
-	ErrAlreadyExists  = errors.New("record already exists")
+	ErrNotFound      = errors.New("record not found")
+	ErrAlreadyExists = errors.New("record already exists")
+	// ErrConflict means the row changed since it was read; read it again and retry.
+	ErrConflict       = errors.New("record changed since it was read")
 	ErrSessionExpired = errors.New("session expired")
 	// ErrSSOSessionEnded means the identity provider already ended the login being signed in.
 	ErrSSOSessionEnded = errors.New("SSO session already ended")
@@ -71,8 +73,10 @@ type UserStore interface {
 	// ApplyDirectoryChange records c.At (unix seconds) as the subject's newest directory
 	// delivery and applies c's write in the same transaction, after forgetting order entries
 	// older than c.Floor. It reports false and writes nothing when a newer delivery was already
-	// recorded; an equal one is accepted, so a retry of the same delivery applies. Any error
-	// rolls back the order and the write together.
+	// recorded, or an equal one that ended access while this one does not; otherwise an equal
+	// one is accepted, so a retry of the same delivery applies. The update returns ErrConflict
+	// when the row moved on since it was read. Any error rolls back the order and the write
+	// together.
 	ApplyDirectoryChange(ctx context.Context, c DirectoryChange) (bool, error)
 	ListUsers(ctx context.Context, offset, limit int, search string) ([]*User, int, error)
 	CountUsers(ctx context.Context) (int, error)

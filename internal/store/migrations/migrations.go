@@ -382,6 +382,12 @@ ALTER TABLE targets ADD COLUMN cert_track TEXT NOT NULL DEFAULT '';`,
 ALTER TABLE targets ADD COLUMN allow_local BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE targets ADD COLUMN cert_track TEXT NOT NULL DEFAULT '';`,
 	},
+	// removal says the subject's newest applied delivery ended its access (a deactivation or
+	// deletion): another delivery with the same timestamp must not undo it.
+	{Version: 16, Name: "sso_sync_order_removal",
+		SQLite:   `ALTER TABLE sso_sync_order ADD COLUMN removal INTEGER NOT NULL DEFAULT 0;`,
+		Postgres: `ALTER TABLE sso_sync_order ADD COLUMN removal INTEGER NOT NULL DEFAULT 0;`,
+	},
 }
 
 // lockKey is the Postgres session advisory lock Run holds (paired with the current schema

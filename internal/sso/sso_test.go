@@ -124,8 +124,10 @@ func TestKySignOnWebhookRefusesReplay(t *testing.T) {
 	if err := send(deactivated); err != nil {
 		t.Fatal(err)
 	}
-	if err := send(created); err == nil {
-		t.Fatal("replayed delivery accepted")
+	// A repeat of a delivery already applied is acknowledged, so the sender stops, and is not
+	// applied again.
+	if err := send(created); err != nil {
+		t.Fatalf("a repeat of an applied delivery was not acknowledged: %v", err)
 	}
 	if u, _ := st.Users().GetUserBySSO(context.Background(), "kysignon", "ext-replay"); u.Status != "inactive" {
 		t.Fatalf("replay reactivated the account: %s", u.Status)
@@ -140,7 +142,7 @@ func TestKySignOnWebhookRefusesReplay(t *testing.T) {
 	if err := broken.HandleSyncWebhook(context.Background(), body, sig); err == nil {
 		t.Fatal("closed store accepted a delivery")
 	}
-	if err := broken.HandleSyncWebhook(context.Background(), body, sig); err == nil || err.Error() == "webhook already delivered" {
+	if err := broken.HandleSyncWebhook(context.Background(), body, sig); err == nil || errors.Is(err, sso.ErrSyncBusy) {
 		t.Fatalf("failed delivery was recorded as delivered: %v", err)
 	}
 }
