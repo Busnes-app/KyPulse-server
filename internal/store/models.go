@@ -26,6 +26,21 @@ type User struct {
 	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
 }
 
+// DirectoryChange is one directory delivery for a provider subject, applied by
+// UserStore.ApplyDirectoryChange. At and Floor order deliveries per subject; at most one of
+// Create, Update and DeleteID is set, and none only records the order.
+type DirectoryChange struct {
+	Provider, Subject string
+	At, Floor         int64
+	Create            *User
+	// Update writes only the profile (name, email, display name, role, status) and applies
+	// while the row still has PrevRole and PrevStatus; a role or status change, or an account
+	// left inactive, ends the user's sessions in the same transaction.
+	Update               *User
+	PrevRole, PrevStatus string
+	DeleteID             string
+}
+
 // Credentials is what a sign-in checked: a session is granted only while the account still
 // has exactly these.
 type Credentials struct {

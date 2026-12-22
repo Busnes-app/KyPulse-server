@@ -108,17 +108,11 @@ func (k *KySignOnClient) HandleSyncWebhook(ctx context.Context, body []byte, sig
 		k.release(key)
 		return errors.New("webhook timestamp is missing or expired")
 	}
-	// The order is stored before applying: a failed apply leaves it at this timestamp, so the
-	// provider's retry of the same delivery still passes, while an older one does not.
-	newest, err := k.store.Users().AdvanceSyncOrder(ctx, "kysignon", payload.ID, payload.Timestamp, now.Add(-syncWindow).Unix())
-	if err != nil {
-		k.release(key)
-		return err
-	}
-	if !newest {
-		return nil // superseded by a newer delivery for this subject: acknowledge, change nothing
-	}
-	if err := k.applySync(ctx, payload); err != nil {
+	// The order is stored in the same transaction as the change: a failed apply leaves
+	// neither, so the provider's retry of the same delivery does the whole change, while an
+	// older delivery changes nothing.
+	order := store.DirectoryChange{Provider: "kysignon", Subject: payload.ID, At: payload.Timestamp, Floor: now.Add(-syncWindow).Unix()}
+	if err := k.applySync(ctx, payload, order); err != nil {
 		k.release(key) // a failed delivery may be retried
 		return err
 	}
@@ -160,7 +154,9 @@ func (k *KySignOnClient) release(key [32]byte) {
 	delete(k.seen, key)
 }
 
-func (k *KySignOnClient) applySync(ctx context.Context, payload KySignOnSyncPayload) error {
+// applySync turns payload into one directory change (order is its ordering) and applies it.
+// A superseded delivery is acknowledged and changes nothing.
+func (k *KySignOnClient) applySync(ctx context.Context, payload KySignOnSyncPayload, order store.DirectoryChange) error {
 	// The installer directory governs installer-owned identities: this legacy format may
 	// end their access, but never promote, rename, reactivate or delete them.
 	_, err := k.store.Settings().GetSetting(ctx, store.InstallerUserKey(k.config.KySignOnIssuer, payload.ID))
@@ -168,75 +164,55 @@ func (k *KySignOnClient) applySync(ctx context.Context, payload KySignOnSyncPayl
 	case err == nil && (payload.Event == "user.deactivated" || payload.Event == "user.deleted" || payload.Status != "" && payload.Status != "active"):
 		payload.Event = "user.deactivated"
 	case err == nil:
-		return nil
+		payload.Event = "" // record the order only
 	case !errors.Is(err, store.ErrNotFound):
 		return err
 	}
+	change := order
 	switch payload.Event {
-	case "user.created", "user.updated":
+	case "user.created", "user.updated", "user.deactivated", "user.deleted":
 		existing, err := k.store.Users().GetUserBySSO(ctx, "kysignon", payload.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-
-		role := RoleFor(payload.Role)
-		status := payload.Status
-		if status == "" {
-			status = "active"
-		}
-
-		if existing != nil {
-			privilegesChanged := existing.Role != role || existing.Status != status
-			existing.Username = payload.Username
-			existing.Email = payload.Email
-			existing.DisplayName = payload.DisplayName
-			existing.Role = role
-			existing.Status = status
-			if err := k.store.Users().UpdateUser(ctx, existing); err != nil {
-				return err
+		switch {
+		case existing == nil && (payload.Event == "user.deactivated" || payload.Event == "user.deleted"):
+			// The user might not exist locally: only the order is recorded.
+		case payload.Event == "user.deleted":
+			change.DeleteID = existing.ID
+		case existing == nil:
+			status := payload.Status
+			if status == "" {
+				status = "active"
 			}
-			if privilegesChanged {
-				return k.store.Sessions().DeleteUserSessions(ctx, existing.ID)
+			change.Create = &store.User{
+				ID:          fmt.Sprintf("usr_%s", crypto.RandomHex(12)),
+				Username:    payload.Username,
+				Email:       payload.Email,
+				DisplayName: payload.DisplayName,
+				Role:        RoleFor(payload.Role),
+				Status:      status,
+				SSOProvider: "kysignon",
+				SSOSubject:  payload.ID,
 			}
-			return nil
+		default:
+			change.PrevRole, change.PrevStatus = existing.Role, existing.Status
+			updated := *existing
+			if payload.Event == "user.deactivated" {
+				updated.Status = "inactive"
+			} else {
+				updated.Username = payload.Username
+				updated.Email = payload.Email
+				updated.DisplayName = payload.DisplayName
+				updated.Role = RoleFor(payload.Role)
+				updated.Status = payload.Status
+				if updated.Status == "" {
+					updated.Status = "active"
+				}
+			}
+			change.Update = &updated
 		}
-
-		newUser := &store.User{
-			ID:          fmt.Sprintf("usr_%s", crypto.RandomHex(12)),
-			Username:    payload.Username,
-			Email:       payload.Email,
-			DisplayName: payload.DisplayName,
-			Role:        role,
-			Status:      status,
-			SSOProvider: "kysignon",
-			SSOSubject:  payload.ID,
-		}
-		return k.store.Users().CreateUser(ctx, newUser)
-
-	case "user.deactivated":
-		existing, err := k.store.Users().GetUserBySSO(ctx, "kysignon", payload.ID)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil // User might not exist locally
-		}
-		if err != nil {
-			return err
-		}
-		existing.Status = "inactive"
-		if err := k.store.Users().UpdateUser(ctx, existing); err != nil {
-			return err
-		}
-		return k.store.Sessions().DeleteUserSessions(ctx, existing.ID)
-
-	case "user.deleted":
-		existing, err := k.store.Users().GetUserBySSO(ctx, "kysignon", payload.ID)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		return k.store.Users().DeleteUser(ctx, existing.ID)
 	}
-
-	return nil
+	_, err = k.store.Users().ApplyDirectoryChange(ctx, change)
+	return err
 }

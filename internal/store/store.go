@@ -68,10 +68,12 @@ type UserStore interface {
 	ResetAdminPassword(ctx context.Context, userID, newHash string) error
 	CompletePasswordChange(ctx context.Context, userID, oldHash, newHash, ip string) error
 	DeleteUser(ctx context.Context, id string) error
-	// AdvanceSyncOrder records at (unix seconds) as subject's newest directory delivery and
-	// reports true, unless a newer one was already recorded. It first forgets entries older
-	// than floor.
-	AdvanceSyncOrder(ctx context.Context, provider, subject string, at, floor int64) (bool, error)
+	// ApplyDirectoryChange records c.At (unix seconds) as the subject's newest directory
+	// delivery and applies c's write in the same transaction, after forgetting order entries
+	// older than c.Floor. It reports false and writes nothing when a newer delivery was already
+	// recorded; an equal one is accepted, so a retry of the same delivery applies. Any error
+	// rolls back the order and the write together.
+	ApplyDirectoryChange(ctx context.Context, c DirectoryChange) (bool, error)
 	ListUsers(ctx context.Context, offset, limit int, search string) ([]*User, int, error)
 	CountUsers(ctx context.Context) (int, error)
 }
