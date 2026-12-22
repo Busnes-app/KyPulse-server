@@ -129,18 +129,27 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.sessions.RevokeSession(r.Context(), w, r); err != nil {
-		s.writeError(w, http.StatusInternalServerError, "Sign-out failed; the session is still active")
+		s.writeUnavailable(w, err) // still signed in: the cookies stay so a retry can end the session
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]bool{"logged_out": true})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	user, _, err := s.sessions.AuthenticateRequest(r)
+	// AuthenticateRequest lets a must-change-password session through on this route (and on
+	// change-password and logout), so ErrPasswordChangeRequired never arrives here
+	// (TestPasswordChangeRequiredSessionReachesMeSignOutAndChange).
+	user, sess, err := s.sessions.AuthenticateRequest(r)
+	if err != nil && !auth.SignedOut(err) {
+		s.writeUnavailable(w, err)
+		return
+	}
 	if err != nil {
 		s.writeJSON(w, http.StatusOK, map[string]bool{"authenticated": false})
 		return
 	}
+	// A browser that lost its CSRF cookie gets it back here, or it could never sign out.
+	s.sessions.RestoreCSRFCookie(w, r, sess)
 
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,

@@ -16,6 +16,7 @@ import (
 	"github.com/Busnes-app/ky-primitives/recoveryclient"
 	"github.com/Busnes-app/kypulse-server/internal/appversion"
 	"github.com/Busnes-app/kypulse-server/internal/backup"
+	"github.com/Busnes-app/kypulse-server/internal/store"
 )
 
 // errRecoveryKeyMismatch answers a swapped recovery.pub: the pin in the database and the key
@@ -68,8 +69,12 @@ func auditValue(v any) string {
 	return strings.ReplaceAll(fmt.Sprintf("%q", fmt.Sprint(v)), "=", `\x3d`)
 }
 
-// actorID is the session user behind an admin request, resolved while the request is live.
+// actorID is the session user behind a request: the one requireAdmin or requireSession
+// authenticated, else looked up while the request is live.
 func (s *Server) actorID(r *http.Request) string {
+	if user, _ := r.Context().Value(sessionUserKey{}).(*store.User); user != nil {
+		return user.ID
+	}
 	user, _, err := s.sessions.AuthenticateRequest(r)
 	if err != nil {
 		return ""

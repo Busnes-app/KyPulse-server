@@ -21,7 +21,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	user, _, err := s.sessions.AuthenticateRequest(r)
 	if err != nil {
-		s.writeError(w, http.StatusUnauthorized, "Authentication required")
+		s.writeAuthError(w, err)
 		return
 	}
 	if user.SSOProvider != "local" {
@@ -80,6 +80,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, "Failed to change password")
 		return
 	}
-	_ = s.sessions.RevokeSession(r.Context(), w, r)
+	// The password transaction already ended every session, this one included; only the cookies remain.
+	s.sessions.ClearCookies(w)
 	s.writeJSON(w, http.StatusOK, map[string]bool{"password_changed": true, "login_required": true})
 }
