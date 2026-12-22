@@ -2,7 +2,10 @@
 
 ## 0.6.1 — pending
 
-- **PostgreSQL: a stalled connection attempt no longer stalls the server for minutes.** Each attempt now gives up after 5 seconds unless `KYPULSE_DB_DSN` sets a non-zero `connect_timeout`. Before, one attempt that a database or router accepted and never answered held every request waiting for a connection until TCP gave up, about two minutes. A server slower than 5 seconds to accept a connection now fails that attempt; set `connect_timeout` (seconds) in the DSN to allow longer. SQLite installs are unaffected.
+- **PostgreSQL: a stalled connection attempt no longer stalls the server for minutes.** Each attempt now gives up after 5 seconds unless `KYPULSE_DB_DSN` sets a non-zero `connect_timeout`. Before, one attempt that a database or router accepted and never answered held every request waiting for a connection until TCP gave up, about two minutes. A server slower than 5 seconds to accept a connection now fails that attempt; set `connect_timeout` (seconds) in the DSN to allow longer; with several hosts in the DSN the limit applies to each host in turn. SQLite installs are unaffected.
+
+- **A failed session lookup no longer reads as signed out.** When the database cannot answer, routes that need a session, `/api/auth/me` and `/api/settings` answer 503 (`"code":"unavailable"`, `Retry-After: 5`) instead of 401 or `{"authenticated":false}`, and the web app shows "temporarily unavailable" with a Try again button instead of the sign-in form. 401 now means only a missing or expired session; API clients should retry a 503 and keep the session. A sign-out the server could not complete also answers 503 (it was 500) and keeps the cookies, so the session is still live and a retry ends it.
+- **Sign-out ends every session it is shown.** A request carrying both a Bearer token and a session cookie of different sessions now ends both, in one statement; before, only the Bearer session ended while the other's cookie was cleared. A browser that lost its CSRF cookie is no longer stuck signed in: `GET /api/auth/me` issues the cookie again and the web app retries the sign-out once. A failed delete of an inactive account's session is now logged.
 
 - **The image is distroless** (`gcr.io/distroless/static-debian12`). It has no shell, `cat`,
   `rm` or `wget`, so `docker compose exec app sh` (or `cat`) no longer works: read the first

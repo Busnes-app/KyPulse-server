@@ -125,7 +125,7 @@ const stepUpWindow = 10 * time.Minute
 func (s *Server) pairingStepUp(w http.ResponseWriter, r *http.Request, pw string) bool {
 	user, sess, err := s.sessions.AuthenticateRequest(r)
 	if err != nil {
-		s.writeError(w, http.StatusUnauthorized, "Authentication required")
+		s.writeAuthError(w, err)
 		return false
 	}
 	refuse := func(reason, method, message string) bool {

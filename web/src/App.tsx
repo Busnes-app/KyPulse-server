@@ -38,22 +38,37 @@ export const App: React.FC = () => {
   const [statusLoading, setStatusLoading] = useState(false);
   const route = useHashRoute();
 
-  useEffect(() => {
-    const checkAuth = async () => {
-      try {
-        const [authResp, setResp] = [await fetch('/api/auth/me'), await fetch('/api/settings')];
-        if (setResp.ok) setSettings(await setResp.json());
-        if (authResp.ok) {
-          const a = await authResp.json();
-          if (a.authenticated) setUser(a.user);
-        }
-      } catch (err) {
-        console.error('Initialization error:', err);
-      } finally {
-        setLoading(false);
+  // A failed session lookup (503, or no answer) is not a sign-out: the sign-in form is only
+  // for a real "authenticated: false", and nothing stored in the browser is cleared.
+  const [unavailable, setUnavailable] = useState(false);
+  // The busy retry button is aria-disabled, not disabled, so keyboard focus stays on it.
+  const [retrying, setRetrying] = useState(false);
+  const checkAuth = async (retry = false) => {
+    if (retry) setRetrying(true);
+    let down = false;
+    try {
+      const [authResp, setResp] = await Promise.all([fetch('/api/auth/me'), fetch('/api/settings').catch(() => null)]);
+      if (setResp?.ok) setSettings(await setResp.json());
+      // The server answers 503 when it cannot reach its database; a proxy may answer 502/504
+      // or 429. Anything else (a 401 or 404 from a proxy) is not an outage: sign in.
+      if (authResp.status >= 500 || authResp.status === 429) {
+        down = true;
+        return;
       }
-    };
-    checkAuth();
+      const a = authResp.ok ? await authResp.json() : { authenticated: false };
+      if (a.authenticated) setUser(a.user);
+    } catch (err) {
+      console.error('Initialization error:', err);
+      down = true;
+    } finally {
+      setUnavailable(down);
+      setRetrying(false);
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void checkAuth();
   }, []);
 
   // /api/settings returns more fields once authenticated, so re-read it after login.
@@ -106,9 +121,18 @@ export const App: React.FC = () => {
 
   const handleLogout = async () => {
     // Only a server answer ends the session: a proxy error page or a dropped connection
-    // leaves the cookie in place, so say so instead of showing the sign-in screen.
-    const response = await secureFetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
-    if (!response?.ok) {
+    // leaves the cookie in place, so say so instead of showing the sign-in screen. A 403 means
+    // this browser lost its CSRF cookie: /api/auth/me issues it again, so ask once and retry;
+    // if /me says signed out, it is done.
+    const logout = () => secureFetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
+    let response = await logout();
+    let signedOut = response?.ok === true;
+    if (response?.status === 403) {
+      const me = await fetch('/api/auth/me').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (me?.authenticated === true) response = await logout();
+      signedOut = me?.authenticated === false || response?.ok === true;
+    }
+    if (!signedOut) {
       setNotice('Sign-out did not reach the server, so this session may still be active. Try again.');
       return;
     }
@@ -123,6 +147,26 @@ export const App: React.FC = () => {
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', color: 'var(--ink)' }}>
         Loading {brand(settings?.app_name)}…
       </div>
+    );
+  }
+
+  if (unavailable) {
+    return (
+      <main className="ky-auth">
+        <div className="ky-auth-body">
+          <div className="ky-auth-brand">
+            <img className="ky-mark" src="/app-icon.png" width={56} height={56} alt="" />
+            <h1>{brand(settings?.app_name)}</h1>
+          </div>
+          <div className="ky-auth-card" role="alert">
+            <p>{brand(settings?.app_name)} is temporarily unavailable. You have not been signed out; try again in a moment.</p>
+            <button type="button" className="ky-auth-submit" aria-disabled={retrying}
+              onClick={() => { if (!retrying) void checkAuth(true); }}>
+              {retrying ? 'Trying…' : 'Try again'}
+            </button>
+          </div>
+        </div>
+      </main>
     );
   }
 
