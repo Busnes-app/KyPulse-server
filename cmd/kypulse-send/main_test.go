@@ -414,8 +414,12 @@ func TestCLISignalFlushesFilePartial(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(4 * time.Second):
-		t.Fatal("partial file did not drain promptly")
+	// Only a hang ends here; without a flush the sender still exits, with one row, and the check
+	// below fails. How long it takes is up to the disk, which confirms a checkpoint per request.
+	// That the rest does not wait for the batch timer is TestEndOfInputFlushesWithoutTimer in
+	// internal/sender.
+	case <-time.After(30 * time.Second):
+		t.Fatal("the signal did not end the sender")
 	}
 	if len(h.rows) != 2 || h.rows[1].Line != "final partial" {
 		t.Fatalf("rows: %+v", h.rows)
