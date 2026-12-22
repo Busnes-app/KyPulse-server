@@ -1,12 +1,9 @@
 package api
 
 import (
-	"context"
 	"crypto/hmac"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -14,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Busnes-app/ky-primitives/logging"
+	"github.com/Busnes-app/ky-primitives/syncauth"
 	"github.com/Busnes-app/kypulse-server/internal/crypto"
 	"github.com/Busnes-app/kypulse-server/internal/sso"
 	"github.com/Busnes-app/kypulse-server/internal/store"
@@ -213,63 +211,23 @@ func (s *Server) applySSORole(w http.ResponseWriter, r *http.Request, user *stor
 	return true
 }
 
+// evDirectoryLegacyRefused records a delivery in the retired KySignOn directory format.
+var evDirectoryLegacyRefused = logging.DeclareEvent("directory_legacy_refused", "directory delivery in the retired KySignOn format refused; update KyIdentity", slog.LevelWarn)
+
+// handleKySignOnSyncWebhook is the directory route a KyIdentity connector may still name. A
+// syncauth v1 delivery is the installer directory's. The pre-release KySignOn format (hex HMAC of a
+// flat body, no revision) is retired: no released KyIdentity sends it, so it is refused for good.
 func (s *Server) handleKySignOnSyncWebhook(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-
-	sig := r.Header.Get("X-KySignOn-Signature")
-	if strings.HasPrefix(sig, "v1=") {
-		// KyIdentity's suite webhook (syncauth v1) may be pointed at this legacy path.
+	if strings.HasPrefix(r.Header.Get(syncauth.HeaderSignature), "v1=") {
 		s.handleInstallerDirectory(w, r)
 		return
 	}
-	if sig == "" {
-		sig = r.Header.Get("X-Signature-SHA256")
-	}
-
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		s.writeError(w, http.StatusBadRequest, "Failed to read request body")
-		return
-	}
-
-	if err := s.kysignon.HandleSyncWebhook(r.Context(), body, sig); err != nil {
-		s.writeSyncFailure(w, body, err)
-		return
-	}
-
-	s.writeJSON(w, http.StatusOK, map[string]bool{"synced": true})
-}
-
-var evDirectoryUnavailable = logging.DeclareEvent("directory_delivery_unavailable", "directory delivery not applied; answered 503 for a retry", slog.LevelWarn)
-
-var directorySubject = logging.DeclareString("directory_subject")
-
-// writeSyncFailure answers a directory delivery that was not applied. A refusal (signature,
-// secret, timestamp) is 401 and an unreadable payload 400: a retry would be refused again. A
-// name another account holds is 409. Anything else -- the store failing, the account changing
-// while the delivery applied, the same delivery still being applied -- saved nothing and is
-// 503 with Retry-After and a fixed text, which KyIdentity retries; the log names the subject
-// and the error's kind only.
-func (s *Server) writeSyncFailure(w http.ResponseWriter, body []byte, err error) {
-	switch {
-	case errors.Is(err, sso.ErrSyncRefused):
-		s.writeError(w, http.StatusUnauthorized, strings.TrimPrefix(err.Error(), sso.ErrSyncRefused.Error()+": "))
-	case errors.Is(err, sso.ErrSyncInvalid):
-		s.writeError(w, http.StatusBadRequest, "Invalid directory delivery payload")
-	case errors.Is(err, store.ErrAlreadyExists):
-		s.writeJSON(w, http.StatusConflict, map[string]string{"error": "The username belongs to another account", "code": "username_taken"})
-	default:
-		var subject struct {
-			ID string `json:"id"`
-		}
-		_ = json.Unmarshal(body, &subject)
-		s.lg.Log(context.Background(), evDirectoryUnavailable, directorySubject(subject.ID), logging.Err(err))
-		w.Header().Set("Retry-After", "5")
-		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "KyPulse could not apply this delivery now; try again", "code": "unavailable"})
-	}
+	s.lg.Log(r.Context(), evDirectoryLegacyRefused)
+	s.writeJSON(w, http.StatusGone, map[string]string{"error": "Update KyIdentity to 0.4.0 or later; this directory format is no longer accepted", "code": "directory_format_retired"})
 }
 
 // ssoLogoutFence outlives the 5-minute login callback window, so a logout that lands

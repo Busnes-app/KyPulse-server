@@ -1,8 +1,10 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,11 +15,10 @@ import (
 
 	"github.com/Busnes-app/ky-primitives/applysetup"
 	"github.com/Busnes-app/ky-primitives/logging"
+	"github.com/Busnes-app/ky-primitives/syncauth"
 	"github.com/Busnes-app/kypulse-server/internal/api"
 	"github.com/Busnes-app/kypulse-server/internal/auth"
 	"github.com/Busnes-app/kypulse-server/internal/config"
-	"github.com/Busnes-app/kypulse-server/internal/crypto"
-	"github.com/Busnes-app/kypulse-server/internal/sso"
 )
 
 func TestInstallerLiveActivationRolesAndSignedRevocation(t *testing.T) {
@@ -98,11 +99,19 @@ func TestInstallerLiveActivationRolesAndSignedRevocation(t *testing.T) {
 		if w := request(); w.Code != expected {
 			t.Fatal(sub, w.Code, w.Body.String())
 		}
-		payload := sso.KySignOnSyncPayload{Event: "user.deactivated", ID: sub, Timestamp: time.Now().Unix()}
-		body, _ := json.Marshal(payload)
-		client := sso.NewKySignOnClient(cfg.SSO, st)
-		if err = client.HandleSyncWebhook(ctx, body, crypto.ComputeHMACSHA256(body, cfg.SSO.KySignOnHMACSecret)); err != nil {
+		// KyIdentity's suite directory delivery (syncauth v1) on the route a connector may name.
+		body := []byte(fmt.Sprintf(`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":%q,"active":false,"meta":{"resourceType":"User","version":"W/\"1\""}}`, sub))
+		signed, err := syncauth.Sign([]byte(cfg.SSO.KySignOnHMACSecret), time.Now(), "user.deactivated", "evt-"+sub, body)
+		if err != nil {
 			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/sso/kysignon/sync", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/scim+json")
+		signed.Apply(r)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent {
+			t.Fatal("directory deactivation", sub, w.Code, w.Body.String())
 		}
 		if w := request(); w.Code != 401 {
 			t.Fatal("inactive identity retained session", sub, w.Code)

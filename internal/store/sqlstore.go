@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -110,19 +109,6 @@ type userStore struct {
 }
 
 func (u *userStore) CreateUser(ctx context.Context, user *User) error {
-	tx, err := u.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := u.insertUser(ctx, tx, user); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// insertUser is CreateUser inside tx.
-func (u *userStore) insertUser(ctx context.Context, tx *sql.Tx, user *User) error {
 	if !validRole(user.Role) {
 		return ErrInvalidRole
 	}
@@ -151,6 +137,11 @@ INSERT INTO users (
 		lastLogin = sql.NullTime{Time: *user.LastLoginAt, Valid: true}
 	}
 
+	tx, err := u.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	// Refuse a case variant of a taken name even where existing duplicates keep the
 	// case-insensitive unique index from being created.
 	if err := u.lockUsernames(ctx, tx); err != nil {
@@ -163,17 +154,20 @@ INSERT INTO users (
 	if taken > 0 {
 		return ErrAlreadyExists
 	}
-	_, err := tx.ExecContext(ctx, q,
+	_, err = tx.ExecContext(ctx, q,
 		user.ID, user.Username, user.Email, user.DisplayName, user.PasswordHash,
 		user.Role, user.Status, user.SSOProvider, user.SSOSubject,
 		user.TOTPSecretEnc, user.TOTPEnabled, user.RecoveryCodesHash,
 		user.PushDeviceID, user.MustChangePassword,
 		user.CreatedAt, user.UpdatedAt, lastLogin,
 	)
-	if err != nil && isUniqueViolation(err) {
-		return ErrAlreadyExists
+	if err != nil {
+		if isUniqueViolation(err) {
+			return ErrAlreadyExists
+		}
+		return err
 	}
-	return err
+	return tx.Commit()
 }
 
 // ensureUsernameIndex adds the case-insensitive unique username index at every start
@@ -365,90 +359,6 @@ WHERE id = ? AND (username = ? OR NOT EXISTS (
 	return tx.Commit()
 }
 
-func (u *userStore) ApplyDirectoryChange(ctx context.Context, c DirectoryChange) (bool, error) {
-	tx, err := u.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, u.store.rebind(`DELETE FROM sso_sync_order WHERE latest < ?`), c.Floor); err != nil {
-		return false, err
-	}
-	removal := 0
-	if c.Removal {
-		removal = 1
-	}
-	// A newer timestamp wins. At an equal one the delivery applies unless the recorded one ended
-	// access and this one does not, so a same-second "active" cannot undo a deactivation.
-	res, err := tx.ExecContext(ctx, u.store.rebind(`INSERT INTO sso_sync_order (provider, subject, latest, removal) VALUES (?, ?, ?, ?)
-ON CONFLICT (provider, subject) DO UPDATE SET latest = excluded.latest, removal = excluded.removal
-WHERE sso_sync_order.latest < excluded.latest OR (sso_sync_order.latest = excluded.latest AND (excluded.removal = 1 OR sso_sync_order.removal = 0))`), c.Provider, c.Subject, c.At, removal)
-	if err != nil {
-		return false, err
-	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return false, err // superseded: nothing is written
-	}
-	switch {
-	case c.Create != nil:
-		err = u.insertUser(ctx, tx, c.Create)
-	case c.Update != nil:
-		err = u.updateDirectoryProfile(ctx, tx, c.Update, c.PrevRole, c.PrevStatus)
-	case c.DeleteID != "":
-		err = u.deleteUser(ctx, tx, c.DeleteID)
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
-}
-
-// updateDirectoryProfile writes user's name, email, display name, role and status while the
-// row still has prevRole and prevStatus (ErrConflict once it moved on, ErrAlreadyExists when
-// the new name is a case variant of another user's), and deletes the user's sessions in the same
-// transaction when role or status changes or the account ends up inactive.
-func (u *userStore) updateDirectoryProfile(ctx context.Context, tx *sql.Tx, user *User, prevRole, prevStatus string) error {
-	if !validRole(user.Role) {
-		return ErrInvalidRole
-	}
-	if err := u.lockUsernames(ctx, tx); err != nil {
-		return err
-	}
-	user.UpdatedAt = time.Now().UTC()
-	res, err := tx.ExecContext(ctx, u.store.rebind(`
-UPDATE users SET username = ?, email = ?, display_name = ?, role = ?, status = ?, updated_at = ?
-WHERE id = ? AND role = ? AND status = ? AND (username = ? OR NOT EXISTS (
-    SELECT 1 FROM users other WHERE LOWER(other.username) = LOWER(?) AND other.id <> ?))
-`), user.Username, user.Email, user.DisplayName, user.Role, user.Status, user.UpdatedAt,
-		user.ID, prevRole, prevStatus, user.Username, user.Username, user.ID)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return ErrAlreadyExists
-		}
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		var role, status string
-		err := tx.QueryRowContext(ctx, u.store.rebind(`SELECT role, status FROM users WHERE id = ?`), user.ID).Scan(&role, &status)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if role != prevRole || status != prevStatus {
-			return ErrConflict
-		}
-		return ErrAlreadyExists // the new name is a case variant of another user's
-	}
-	if user.Role != prevRole || user.Status != prevStatus || user.Status != "active" {
-		if _, err := tx.ExecContext(ctx, u.store.rebind(`DELETE FROM sessions WHERE user_id = ?`), user.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (u *userStore) ChangeRole(ctx context.Context, userID, from, to string) error {
 	if !validRole(to) {
 		return ErrInvalidRole
@@ -472,25 +382,13 @@ func (u *userStore) ChangeRole(ctx context.Context, userID, from, to string) err
 }
 
 func (u *userStore) DeleteUser(ctx context.Context, id string) error {
-	tx, err := u.store.db.BeginTx(ctx, nil)
+	q := u.store.rebind("DELETE FROM users WHERE id = ?")
+	res, err := u.store.db.ExecContext(ctx, q, id)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err := u.deleteUser(ctx, tx, id); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// deleteUser is DeleteUser inside tx. The user's sessions go with the row by the foreign key,
-// so the row is locked before its sessions, the order a profile update takes too.
-func (u *userStore) deleteUser(ctx context.Context, tx *sql.Tx, id string) error {
-	res, err := tx.ExecContext(ctx, u.store.rebind("DELETE FROM users WHERE id = ?"), id)
-	if err != nil {
-		return err
-	}
-	if rows, _ := res.RowsAffected(); rows == 0 {
+	rows, _ := res.RowsAffected()
+	if rows == 0 {
 		return ErrNotFound
 	}
 	return nil

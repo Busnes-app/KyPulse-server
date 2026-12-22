@@ -51,7 +51,7 @@ func TestVerifyLogoutToken(t *testing.T) {
 	}))
 	defer idp.Close()
 	issuer = idp.URL
-	client := sso.NewKySignOnClient(config.SSOConfig{KySignOnIssuer: issuer, KySignOnClientID: "client"}, nil)
+	client := sso.NewKySignOnClient(config.SSOConfig{KySignOnIssuer: issuer, KySignOnClientID: "client"})
 	ctx := oidc.ClientContext(context.Background(), idp.Client())
 
 	valid := func() map[string]any {

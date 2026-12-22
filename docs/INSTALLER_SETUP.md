@@ -48,10 +48,9 @@ applied one is a no-op; `user.mfa_reset` is acknowledged without change. An iden
 or an administrator no longer holding `kypulse.admin` (or the global `admin` role) becomes
 inactive, and its sessions and pending MFA challenges end in the same transaction. A later
 assigned revision restores sign-in. Roles never change through the directory, so a viewer is
-never promoted. The legacy KySignOn format (`hex(HMAC-SHA256(body))` in
-`X-KySignOn-Signature`) is still accepted at `/api/sso/kysignon/sync`; for an installer-owned
-identity it can only end access (deactivate or delete become inactive), never promote, rename
-or reactivate.
+never promoted. The pre-release KySignOn format (`hex(HMAC-SHA256(body))` in
+`X-KySignOn-Signature`, no revision) is retired: `/api/sso/kysignon/sync` answers it 410
+`directory_format_retired` and changes nothing. KyIdentity 0.4.0 and later send syncauth v1.
 
 The application is a monitoring/control product; administrator access does not grant
 ordinary mail, notes, drive or vault content access in other products.
@@ -110,4 +109,4 @@ for the edge verifier; cached suite `/healthz` remains unchanged.
 Verify with `go test -race ./internal/store ./internal/config ./internal/api ./internal/auth ./cmd/server`
 in the explicit development Go workspace. Tests cover ownership/conflict rollback, the
 keyed audit chain, atomic monitoring ownership/source enrollment, actual private IPC activation, real administrator/viewer authorization
-and signed directory revocation (syncauth v1 and legacy). Source implementation is not a published or deployed suite.
+and signed directory revocation (syncauth v1; the retired legacy format is refused). Source implementation is not a published or deployed suite.

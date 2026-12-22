@@ -69,7 +69,7 @@ func TestOIDCJWKMemberParsingMatchesVerifier(t *testing.T) {
 					token = signedIDToken(t, key, issuer)
 					ctx := oidc.ClientContext(context.Background(), idp.Client())
 					cfg := config.SSOConfig{KySignOnIssuer: issuer, KySignOnClientID: "client", GenericOIDCIssuer: issuer, GenericOIDCClientID: "client"}
-					exchange := sso.NewKySignOnClient(cfg, nil).ExchangeCode
+					exchange := sso.NewKySignOnClient(cfg).ExchangeCode
 					if provider == "generic" {
 						exchange = sso.NewGenericOIDCClient(cfg, nil).ExchangeCode
 					}
@@ -149,7 +149,7 @@ func TestOIDCStrongModeRequiresHTTPSMetadata(t *testing.T) {
 			defer idp.Close()
 			issuer = idp.URL
 			ctx := oidc.ClientContext(context.Background(), idp.Client())
-			client := sso.NewKySignOnClient(config.SSOConfig{KySignOnIssuer: issuer, KySignOnClientID: "client"}, nil)
+			client := sso.NewKySignOnClient(config.SSOConfig{KySignOnIssuer: issuer, KySignOnClientID: "client"})
 			_, err := client.BuildAuthURL(ctx, "https://app.example/callback", "state", "verifier", "nonce")
 			if (err != nil) != fips140.Enabled() {
 				t.Fatalf("mode=%v, discovery error=%v", fips140.Enabled(), err)

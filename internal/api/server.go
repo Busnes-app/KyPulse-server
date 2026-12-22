@@ -242,7 +242,7 @@ const attemptsCap = 10000
 
 func NewServer(cfg *config.Config, st store.Store, lg *logging.Logger, mon *monitor.Service, yard *kyyard.Service) *Server {
 	sessions := auth.NewSessionManager(st, cfg.Security)
-	kysignon := sso.NewKySignOnClient(cfg.SSO, st)
+	kysignon := sso.NewKySignOnClient(cfg.SSO)
 	oidc := sso.NewGenericOIDCClient(cfg.SSO, st)
 	saml := sso.NewSAMLServiceProvider(cfg.SSO.SAMLEntityID, cfg.Server.AppURL+"/saml/acs")
 	recovery := recoveryclient.NewClient(recoveryclient.Options{AllowPrivate: cfg.Backup.AllowPrivateRecovery})

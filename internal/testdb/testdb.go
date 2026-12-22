@@ -101,35 +101,3 @@ func postgresConfig(t *testing.T, dsn string) config.DatabaseConfig {
 		AuditKey:     auditKey(t),
 	}
 }
-
-// RefuseSessionDeletes makes cfg's database refuse every deletion from sessions until the
-// returned function is called, so a test can fail that step inside the store's own transaction.
-// The caller must already have opened the store on cfg (it registers the drivers and schema).
-func RefuseSessionDeletes(t *testing.T, cfg config.DatabaseConfig) (allow func()) {
-	t.Helper()
-	driver, stmts, drop := "sqlite", []string{
-		`CREATE TRIGGER refuse_session_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'session delete refused'); END`,
-	}, `DROP TRIGGER refuse_session_delete`
-	if cfg.Driver == "postgres" {
-		driver, stmts, drop = "pgx", []string{
-			`CREATE OR REPLACE FUNCTION refuse_session_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'session delete refused'; END $$`,
-			`CREATE TRIGGER refuse_session_delete BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session_delete()`,
-		}, `DROP TRIGGER refuse_session_delete ON sessions`
-	}
-	db, err := sql.Open(driver, cfg.DSN)
-	if err != nil {
-		t.Fatalf("testdb: open: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	for _, q := range stmts {
-		if _, err := db.ExecContext(context.Background(), q); err != nil {
-			t.Fatalf("testdb: refuse session deletes: %v", err)
-		}
-	}
-	return func() {
-		t.Helper()
-		if _, err := db.ExecContext(context.Background(), drop); err != nil {
-			t.Fatalf("testdb: allow session deletes: %v", err)
-		}
-	}
-}
