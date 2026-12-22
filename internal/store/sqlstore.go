@@ -63,6 +63,12 @@ func newSQLStore(ctx context.Context, db *sql.DB, driver string, auditKey []byte
 		return nil, err
 	}
 
+	// After the audit chain, which records each settlement.
+	if err := s.users.ensureSubjectIndex(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to make SSO subjects unique: %w", err)
+	}
+
 	return s, nil
 }
 
@@ -297,7 +303,7 @@ SELECT id, username, email, display_name, password_hash, role, status,
        sso_provider, sso_subject, totp_secret_enc, totp_enabled,
        recovery_codes_hash, push_device_id, must_change_password,
        totp_last_counter, created_at, updated_at, last_login_at
-FROM users WHERE sso_provider = ? AND sso_subject = ? ORDER BY created_at, id LIMIT 1
+FROM users WHERE sso_provider = ? AND sso_subject = ?
 `)
 	return u.scanUser(u.store.db.QueryRowContext(ctx, q, provider, subject))
 }

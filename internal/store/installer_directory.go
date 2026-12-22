@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/Busnes-app/ky-primitives/applysetup"
@@ -47,10 +46,10 @@ const (
 
 type directoryAccount struct{ id, role, status string }
 
-// ApplyDirectory applies one delivery to every KyIdentity account of its subject, in one
+// ApplyDirectory applies one delivery to the KyIdentity account of its subject, in one
 // transaction. Unavailable (unassigned, deactivated, deleted, or an installer-owned admin without
-// the admin role) deactivates them and ends their sessions and pending MFA challenges; assigned
-// makes them active again. An admin the delivery no longer names admin becomes a viewer and is
+// the admin role) deactivates it and ends its sessions and pending MFA challenges; assigned makes
+// it active again. An admin the delivery no longer names admin becomes a viewer and is
 // signed out, unless the installer owns the account, whose role never changes. A delivery never
 // grants admin: the next sign-in does. A person without an account needs nothing now, but the
 // revision is kept, and a removal also refuses a login already in flight.
@@ -60,7 +59,8 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 	default:
 		return ErrDirectoryRefused
 	}
-	if u.Revision == 0 || len(u.Digest) != 64 {
+	// Accounts detached by settleSubject have no subject; an empty one must never name them.
+	if u.Subject == "" || u.Revision == 0 || len(u.Digest) != 64 {
 		return ErrDirectoryRefused
 	}
 	// CreateUser holds this lock while it adds an account. Taken before the snapshot exists, it
@@ -80,11 +80,12 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 		return err
 	}
 	defer tx.Rollback()
-	accounts, err := s.directoryAccounts(ctx, tx, u.Subject)
-	if err != nil {
+	a := directoryAccount{} // the unique index allows one; its id stays "" when there is none
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT id,role,status FROM users WHERE sso_provider='kysignon' AND sso_subject=?`), u.Subject).Scan(&a.id, &a.role, &a.status)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	owned, err := s.directoryOwned(ctx, tx, u, accounts)
+	owned, err := s.directoryOwned(ctx, tx, u, a.id)
 	if err != nil {
 		return err
 	}
@@ -111,58 +112,45 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 		}
 	}
 	assigned := u.Assigned && u.Event != "user.deactivated" && u.Event != "user.deleted"
-	if len(accounts) == 0 && assigned && !u.Provisions {
-		return ErrDirectoryRefused
-	}
 	now := time.Now().UTC()
-	if len(accounts) == 0 && !assigned {
+	want := a
+	switch {
+	case a.id == "" && assigned && !u.Provisions:
+		return ErrDirectoryRefused
+	case a.id == "" && !assigned:
 		if err = s.fenceSubject(ctx, tx, "kysignon", u.Subject, now.Add(directoryClockLeeway), now.Add(directoryLoginFence)); err != nil {
 			return err
 		}
+	case a.id == "":
+	case !assigned || owned != nil && owned.Role == RoleAdmin && !u.Admin:
+		want.status = "inactive"
+	default:
+		want.status = "active"
+		if owned == nil && u.RolesSent && !u.Admin {
+			want.role = RoleViewer
+		}
 	}
-	var changed []string
-	status, demoted := "inactive", false
-	for _, a := range accounts {
-		want := directoryAccount{a.id, a.role, "inactive"}
-		mine := owned != nil && owned.UserID == a.id
-		switch {
-		case !assigned || mine && owned.Role == RoleAdmin && !u.Admin:
-		case !mine && u.RolesSent && !u.Admin:
-			want.role, want.status = RoleViewer, "active"
-		default:
-			want.status = "active"
-		}
-		if want.status == "active" {
-			status = "active"
-		}
-		if want == a && !mine {
-			continue
-		}
+	changed := want != a || owned != nil // an installer-owned identity's every delivery is audited
+	if changed {
 		if err = s.setDirectoryAccount(ctx, tx, a, want, now); err != nil {
 			return err
 		}
-		demoted = demoted || want.role != a.role
-		changed = append(changed, a.id)
 	}
 	fence, _ := json.Marshal(directoryFence{u.Revision, u.Digest})
 	if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO server_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`), fenceKey, string(fence), now); err != nil {
 		return err
 	}
-	if len(changed) == 0 {
+	if !changed {
 		return tx.Commit()
 	}
-	// The audit chain takes one row per transaction, so accounts sharing a subject share it.
 	action, details := "sso.directory_applied", u.Event
 	if owned != nil {
 		action = "installer.directory_applied"
 	}
-	if demoted {
-		details += " role=" + RoleViewer
+	if want.role != a.role {
+		details += " role=" + want.role
 	}
-	if len(changed) > 1 {
-		details += " accounts=" + strings.Join(changed, ",")
-	}
-	finish, err := s.audit.append(ctx, tx, &AuditRecord{UserID: changed[0], Action: action, Resource: status, Details: details, IPAddress: "directory", CreatedAt: now})
+	finish, err := s.audit.append(ctx, tx, &AuditRecord{UserID: a.id, Action: action, Resource: want.status, Details: details, IPAddress: "directory", CreatedAt: now})
 	if err != nil {
 		return err
 	}
@@ -185,28 +173,9 @@ func (s *SQLStore) directorySetting(ctx context.Context, tx *sql.Tx, key string)
 	return v, err
 }
 
-// directoryAccounts lists the subject's KyIdentity accounts, oldest first. Older installs can
-// hold several; all of them follow the directory.
-func (s *SQLStore) directoryAccounts(ctx context.Context, tx *sql.Tx, subject string) ([]directoryAccount, error) {
-	rows, err := tx.QueryContext(ctx, s.rebind(`SELECT id,role,status FROM users WHERE sso_provider='kysignon' AND sso_subject=? ORDER BY created_at,id`), subject)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []directoryAccount
-	for rows.Next() {
-		var a directoryAccount
-		if err := rows.Scan(&a.id, &a.role, &a.status); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
 // directoryOwned returns the installer's record of the person, nil when it holds none. A record
-// that does not match the installer's setup or an account of the person is refused.
-func (s *SQLStore) directoryOwned(ctx context.Context, tx *sql.Tx, u DirectoryUpdate, accounts []directoryAccount) (*installerIdentity, error) {
+// that does not match the installer's setup or the person's account is refused.
+func (s *SQLStore) directoryOwned(ctx context.Context, tx *sql.Tx, u DirectoryUpdate, accountID string) (*installerIdentity, error) {
 	raw, err := s.directorySetting(ctx, tx, InstallerUserKey(u.Issuer, u.Subject))
 	if err != nil || raw == "" {
 		return nil, err
@@ -224,15 +193,10 @@ func (s *SQLStore) directoryOwned(ctx context.Context, tx *sql.Tx, u DirectoryUp
 			return nil, err
 		}
 	}
-	if cfg.SSO == nil || cfg.SSO.IssuerURL != u.Issuer || owned.SetupID != cfg.SetupID || owned.Issuer != u.Issuer || owned.Subject != u.Subject {
+	if cfg.SSO == nil || cfg.SSO.IssuerURL != u.Issuer || owned.SetupID != cfg.SetupID || owned.Issuer != u.Issuer || owned.Subject != u.Subject || owned.UserID != accountID {
 		return nil, ErrDirectoryRefused
 	}
-	for _, a := range accounts {
-		if a.id == owned.UserID {
-			return &owned, nil
-		}
-	}
-	return nil, ErrDirectoryRefused
+	return &owned, nil
 }
 
 // setDirectoryAccount writes the account's role and status. Losing either ends its sessions;

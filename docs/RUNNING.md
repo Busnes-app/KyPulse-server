@@ -107,4 +107,12 @@ differ only in case (`admin` and `Admin`); each start then logs `username_case_c
 both names, renames nothing, and refuses any new case variant. Rename or remove one of them
 and restart: the start after that adds the case-insensitive unique index.
 
+A KyIdentity person has one account. An older install may hold several for the same person; the
+first start after the update settles them and deletes none. The account the installer set up
+stays, otherwise the oldest; the others become inactive, are signed out and are no longer linked
+to KyIdentity. If one of them was already inactive, the one that stays is inactive too, until
+KyIdentity assigns the person again (use Resync there). Each case is one `sso.duplicate_settled`
+entry in the audit trail, with the account IDs. If "Email through KyPost" sends from an account
+that was given up, its status shows `owner_unavailable`: choose the owner again.
+
 Watch KyPulse's own `GET /healthz` from outside. KyPulse does not monitor itself.

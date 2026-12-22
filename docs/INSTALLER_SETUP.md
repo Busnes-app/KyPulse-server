@@ -50,8 +50,8 @@ conflicting delivery is refused (422) and a retry of the applied one is a no-op;
 the same transaction. A later assigned revision restores sign-in. The role of an installer-owned
 identity never changes through the directory, so a viewer is never promoted.
 
-Accounts a KyIdentity sign-in created follow the same deliveries, matched by subject only; if an
-older install holds several accounts of one subject, all of them do. They differ in one point: an
+Accounts a KyIdentity sign-in created follow the same deliveries, matched by subject only (each
+subject has [one account](RUNNING.md)). They differ in one point: an
 administrator who loses the role becomes a viewer and is signed out, instead of inactive. A
 delivery never grants administrator; the next sign-in does. The removal of a person KyPulse has no
 account for is acknowledged (204), and a login KyIdentity issued before it is refused. The
