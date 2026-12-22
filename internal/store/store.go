@@ -35,6 +35,9 @@ func validRole(role string) bool { return role == RoleAdmin || role == RoleViewe
 type Store interface {
 	ApplyInstaller(context.Context, config.InstallerBundle, bool) (applysetup.Report, error)
 	ApplyDirectory(context.Context, DirectoryUpdate) error
+	AdoptDirectoryFences(ctx context.Context, pairing string) error
+	// Now is the database's clock, by which a sign-in's start is dated.
+	Now(context.Context) (time.Time, error)
 	Users() UserStore
 	Sessions() SessionStore
 	Audit() AuditStore
@@ -65,11 +68,12 @@ type UserStore interface {
 	// user's sessions in one transaction. ErrAlreadyExists when the row moved on meanwhile
 	// (another role, or no longer active), so a concurrent deactivation is never undone.
 	// ErrRoleWithdrawn when to is admin and the sign-in began at or before a directory delivery
-	// that named the person none.
+	// that named the person none; ErrLoginExpired when it is too old.
 	ChangeRole(ctx context.Context, userID, from, to string, begun time.Time) error
 	// CreateSSOUser is CreateUser for a sign-in begun at begun. ErrDirectoryRemoved while the
 	// directory's last delivery removed the person; ErrSSOSessionEnded when one did since begun and
-	// they are assigned again; one that named them no admin since makes them a viewer.
+	// they are assigned again; ErrLoginExpired when the sign-in is too old. A delivery that named
+	// them no admin since makes them a viewer.
 	CreateSSOUser(ctx context.Context, u *User, begun time.Time) error
 	ResetAdminPassword(ctx context.Context, userID, newHash string) error
 	CompletePasswordChange(ctx context.Context, userID, oldHash, newHash, ip string) error
@@ -83,7 +87,7 @@ type SessionStore interface {
 	// CreateSession inserts s only while the account still has exactly the expected credentials
 	// (password hash, active, and the TOTP state the sign-in checked); ErrNotFound otherwise.
 	// ErrSSOSessionEnded when the provider ended the login, or the directory removed the person
-	// at or after s.Begun, even if it has assigned them again.
+	// at or after s.Begun, even if it has assigned them again. ErrLoginExpired when that is too old.
 	CreateSession(ctx context.Context, s *Session, expected Credentials) error
 	GetSession(ctx context.Context, tokenHash string) (*Session, error)
 	DeleteSession(ctx context.Context, tokenHash string) error

@@ -125,6 +125,9 @@ func (u *userStore) CreateSSOUser(ctx context.Context, user *User, begun time.Ti
 		} else if at != "" {
 			return ErrDirectoryRemoved
 		}
+		if err := u.store.checkLogin(ctx, tx, begun); err != nil {
+			return err
+		}
 		removed, err := u.store.directoryTook(ctx, tx, directoryRemoved, user.SSOSubject, begun)
 		if err != nil {
 			return err
@@ -411,6 +414,9 @@ func (u *userStore) ChangeRole(ctx context.Context, userID, from, to string, beg
 		if err := u.lockUsernames(ctx, tx); err != nil {
 			return err
 		}
+		if err := u.store.checkLogin(ctx, tx, begun); err != nil {
+			return err
+		}
 		subject, err := u.store.kySignOnSubject(ctx, tx, userID)
 		if err != nil {
 			return err
@@ -575,16 +581,21 @@ func (s *sessionStore) CreateSession(ctx context.Context, sess *Session, expecte
 		}
 		// The account may have been deactivated and assigned again since the sign-in began. A
 		// removal writes the row the guard above locked, so it is either seen here or sees this.
-		subject, err := s.store.kySignOnSubject(ctx, tx, sess.UserID)
-		if err != nil {
-			return nil, err
+		if sess.Begun != nil {
+			if err := s.store.checkLogin(ctx, tx, *sess.Begun); err != nil {
+				return nil, err
+			}
+			subject, err := s.store.kySignOnSubject(ctx, tx, sess.UserID)
+			if err != nil {
+				return nil, err
+			}
+			if removed, err := s.store.directoryTook(ctx, tx, directoryRemoved, subject, *sess.Begun); err != nil {
+				return nil, err
+			} else if removed {
+				return nil, ErrSSOSessionEnded
+			}
 		}
-		if removed, err := s.store.directoryTook(ctx, tx, directoryRemoved, subject, sess.Begun); err != nil {
-			return nil, err
-		} else if removed {
-			return nil, ErrSSOSessionEnded
-		}
-		_, err = tx.ExecContext(ctx, s.store.rebind(`INSERT INTO sessions (token_hash, user_id, user_agent, ip_address, created_at, expires_at, sso_sid, step_up_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), sess.TokenHash, sess.UserID, sess.UserAgent, sess.IPAddress, sess.CreatedAt, sess.ExpiresAt, sess.SSOSID, stepUp)
+		_, err := tx.ExecContext(ctx, s.store.rebind(`INSERT INTO sessions (token_hash, user_id, user_agent, ip_address, created_at, expires_at, sso_sid, step_up_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), sess.TokenHash, sess.UserID, sess.UserAgent, sess.IPAddress, sess.CreatedAt, sess.ExpiresAt, sess.SSOSID, stepUp)
 		return nil, err
 	})
 	if err != nil {
@@ -629,7 +640,7 @@ ON CONFLICT (provider, subject) DO UPDATE SET cutoff = excluded.cutoff, expires_
 }
 
 func (s *sessionStore) EndSSOSubject(ctx context.Context, provider, subject string, cutoff, fenceUntil time.Time) error {
-	if _, err := s.store.db.ExecContext(ctx, s.store.rebind(`DELETE FROM sso_subject_logouts WHERE expires_at <= ?`), time.Now().UTC()); err != nil {
+	if _, err := s.store.db.ExecContext(ctx, s.store.rebind(`DELETE FROM sso_subject_logouts WHERE provider = ? AND expires_at <= ?`), provider, time.Now().UTC()); err != nil {
 		return err
 	}
 	if err := s.store.fenceSubject(ctx, s.store.db, provider, subject, cutoff, fenceUntil); err != nil {

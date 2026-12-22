@@ -16,9 +16,16 @@ const (
 	directoryDemoted = "directory-demoted"
 )
 
-// directoryLoginFence is how long a delivery is remembered against sign-ins begun before it. The
-// callback refuses a sign-in older than five minutes, so none outlives it.
-const directoryLoginFence = 10 * time.Minute
+// ssoLoginWindow is how long a sign-in may take from its start to everything it is granted, and
+// directoryLoginFence how long a delivery is remembered against sign-ins begun before it. The fence
+// is the longer one, so no sign-in outlives it.
+const (
+	ssoLoginWindow      = 5 * time.Minute
+	directoryLoginFence = 10 * time.Minute
+)
+
+// ErrLoginExpired refuses a sign-in that took longer than ssoLoginWindow, or began in the future.
+var ErrLoginExpired = errors.New("this sign-in took too long")
 
 // ErrRoleWithdrawn refuses administrator to a sign-in begun before a delivery that named the
 // person none. Their account is unchanged, and they may sign in with the role it has.
@@ -46,16 +53,43 @@ func (s *SQLStore) setDirectoryRemoved(ctx context.Context, tx *sql.Tx, subject 
 	return s.putDirectorySetting(ctx, tx, key, now.Format(time.RFC3339), now)
 }
 
-// rememberDirectory records that a delivery took what from subject at now, and prunes expired rows.
+// databaseNow reads the one clock a sign-in's start and a delivery are dated by, so that no
+// replica's or identity provider's clock puts one before the other. SQLite has no clock but its
+// process's. A test replaces it.
+var databaseNow = func(ctx context.Context, s *SQLStore, q dbtx) (now time.Time, err error) {
+	if s.driver != "postgres" {
+		return time.Now().UTC(), nil
+	}
+	// Not now(): that is when the transaction began, before it waited for a lock.
+	err = q.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now)
+	return now.UTC(), err
+}
+
+// Now is the database's clock.
+func (s *SQLStore) Now(ctx context.Context) (time.Time, error) { return databaseNow(ctx, s, s.db) }
+
+// checkLogin refuses a sign-in begun at begun that is no longer, or not yet, inside its window. It
+// runs in each transaction that grants something, after the lock, however long the callback took.
+func (s *SQLStore) checkLogin(ctx context.Context, tx *sql.Tx, begun time.Time) error {
+	now, err := databaseNow(ctx, s, tx)
+	if err == nil && (begun.After(now) || now.Sub(begun) >= ssoLoginWindow) {
+		err = ErrLoginExpired
+	}
+	return err
+}
+
+// rememberDirectory records that a delivery took what from subject at now, the database's time, and
+// prunes its own expired rows.
 func (s *SQLStore) rememberDirectory(ctx context.Context, tx *sql.Tx, what, subject string, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM sso_subject_logouts WHERE expires_at <= ?`), now); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM sso_subject_logouts WHERE provider = ? AND expires_at <= ?`), what, now); err != nil {
 		return err
 	}
 	return s.fenceSubject(ctx, tx, what, subject, now, now.Add(directoryLoginFence))
 }
 
 // directoryTook reports whether a delivery took what from subject at or after begun, when the
-// sign-in began: the earlier of its start here and its token's iat. A zero begun is before any.
+// sign-in began. The token's iat adds nothing: the token carries this sign-in's nonce, so it was
+// issued after begun, by a clock that may be wrong.
 func (s *SQLStore) directoryTook(ctx context.Context, tx *sql.Tx, what, subject string, begun time.Time) (bool, error) {
 	var cutoff time.Time
 	err := tx.QueryRowContext(ctx, s.rebind(`SELECT cutoff FROM sso_subject_logouts WHERE provider = ? AND subject = ?`), what, subject).Scan(&cutoff)

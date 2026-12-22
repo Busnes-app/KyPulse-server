@@ -124,6 +124,11 @@ func runServer(lg *logging.Logger) {
 	if err := loadInstallerConfiguration(ctx, cfg, st); err != nil {
 		fatal("Installer configuration invalid: %v", err)
 	}
+	if pairing := api.DirectoryPairing(cfg.SSO.KySignOnHMACSecret); pairing != "" {
+		if err := st.AdoptDirectoryFences(ctx, pairing); err != nil {
+			fatal("Failed to take over the directory state of an earlier version: %v", err)
+		}
+	}
 	placed := st.Audit().Placement()
 	lg.Log(ctx, auditChainPlaced, fChainMode(placed.Mode), logging.Count(int64(placed.Count)), fChainHead(placed.Head))
 	clashes, err := st.Users().UsernameClashes(ctx)

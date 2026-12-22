@@ -75,7 +75,7 @@ func (u *userStore) settleSubject(ctx context.Context, conn *sql.Conn, subject s
 		if err := rows.Scan(&id, &st); err != nil {
 			return err
 		}
-		if owned[id] {
+		if _, ok := owned[id]; ok {
 			keep = len(ids)
 		}
 		if st != "active" {
@@ -115,14 +115,14 @@ func (u *userStore) settleSubject(ctx context.Context, conn *sql.Conn, subject s
 	return err
 }
 
-// installerAccounts is the set of account IDs the installer owns.
-func (u *userStore) installerAccounts(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
+// installerAccounts holds the identities the installer owns, by account ID.
+func (u *userStore) installerAccounts(ctx context.Context, tx *sql.Tx) (map[string]installerIdentity, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT value FROM server_settings WHERE key LIKE 'installer.user.%'`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	owned := map[string]bool{}
+	owned := map[string]installerIdentity{}
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
@@ -132,7 +132,7 @@ func (u *userStore) installerAccounts(ctx context.Context, tx *sql.Tx) (map[stri
 		if err := json.Unmarshal([]byte(raw), &identity); err != nil {
 			return nil, err
 		}
-		owned[identity.UserID] = true
+		owned[identity.UserID] = identity
 	}
 	return owned, rows.Err()
 }

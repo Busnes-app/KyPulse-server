@@ -61,6 +61,18 @@ A new named volume takes its owner (uid 10001, mode 700) from the image, so skip
 [docs/RESTORE.md](RESTORE.md) is written for the bind mount, so adapt its host-path steps
 to the volume.
 
+### Upgrading to directory offboarding: stop every instance first
+
+Stop every running KyPulse instance on the database before you start the new version; do not
+update them one after the other. The old and the new version record the last directory change
+from KyIdentity in different places, so side by side one could give back access the other took
+away. The first start of the new version takes the old record over.
+
+If an older instance is still running, the new version answers that person's directory changes
+503 and logs `directory_older_version_running`. KyIdentity repeats them. Stop the older instance and
+restart the new version. Then use Resync on the connector in KyIdentity, in case the older instance
+applied an outdated change.
+
 ### Upgrading: port 8080 now on loopback
 
 Compose used to publish `8080` on every interface. It now binds `127.0.0.1` unless

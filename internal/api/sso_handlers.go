@@ -54,20 +54,23 @@ func (s *Server) handleKySignOnLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	begun, err := s.store.Now(r.Context())
+	if err != nil {
+		s.lg.Log(r.Context(), evSSOFailed, logging.Err(err))
+		s.writeError(w, http.StatusServiceUnavailable, "SSO is unavailable")
+		return
+	}
+
 	// Verifier and nonce live in short-lived cookies only the callback receives.
 	s.setSSOCookie(w, "ky_pkce_"+state, verifier, 300)
-	s.setSSOCookie(w, "ky_nonce_"+state, s.ssoLoginProof(state, nonce, time.Now()), 300)
+	s.setSSOCookie(w, "ky_nonce_"+state, s.ssoLoginProof(state, nonce, begun), 300)
 
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
-// ssoLoginWindow is how long a sign-in may take from its redirect to its callback. It must stay
-// below the ten minutes the store remembers what a directory delivery took.
-const ssoLoginWindow = 5 * time.Minute
-
-// ssoLoginProof is the nonce cookie of a sign-in begun at begun: the nonce, that time on this
-// server's clock and a MAC over both and the state. Without the MAC the browser could move the
-// start past a directory delivery.
+// ssoLoginProof is the nonce cookie of a sign-in begun at begun: the nonce, that time on the
+// database's clock and a MAC over both and the state. Without the MAC the browser could move the
+// start past a directory delivery. The store refuses a start too long ago when it grants something.
 func (s *Server) ssoLoginProof(state, nonce string, begun time.Time) string {
 	value := nonce + "." + strconv.FormatInt(begun.UnixMicro(), 10)
 	return value + "." + s.ssoLoginMAC(state, value)
@@ -77,16 +80,18 @@ func (s *Server) ssoLoginMAC(state, value string) string {
 	return crypto.ComputeHMACSHA256([]byte("kypulse:sso-login\x00"+state+"\x00"+value), s.config.Security.SessionSecret)
 }
 
-// readSSOLoginProof returns the nonce and the start of an ssoLoginProof still inside the window.
+// readSSOLoginProof returns the nonce and the start of an ssoLoginProof made for state.
 func (s *Server) readSSOLoginProof(state, proof string) (nonce string, begun time.Time, ok bool) {
 	parts := strings.Split(proof, ".")
 	if len(parts) != 3 || !hmac.Equal([]byte(parts[2]), []byte(s.ssoLoginMAC(state, parts[0]+"."+parts[1]))) {
 		return "", time.Time{}, false
 	}
 	us, err := strconv.ParseInt(parts[1], 10, 64)
-	begun = time.UnixMicro(us).UTC()
-	return parts[0], begun, err == nil && time.Since(begun) < ssoLoginWindow
+	return parts[0], time.UnixMicro(us).UTC(), err == nil
 }
+
+// ssoLoginExpired answers store.ErrLoginExpired.
+const ssoLoginExpired = "This sign-in took too long; sign in again"
 
 const ssoCallbackPath = "/api/sso/kysignon/callback"
 
@@ -141,12 +146,6 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// The provider's clock may be ahead of this one, so the sign-in counts from the earlier of its
-	// start here and the token's iat. The store compares it with what the directory took.
-	if claims.IssuedAt.Before(begun) {
-		begun = claims.IssuedAt
-	}
-
 	// Upsert user
 	role, claimed := claims.LocalRole()
 	user, err := s.store.Users().GetUserBySSO(r.Context(), "kysignon", claims.Subject)
@@ -167,6 +166,9 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 			return
 		} else if errors.Is(err, store.ErrSSOSessionEnded) {
 			s.writeError(w, http.StatusUnauthorized, "SSO session already ended")
+			return
+		} else if errors.Is(err, store.ErrLoginExpired) {
+			s.writeError(w, http.StatusUnauthorized, ssoLoginExpired)
 			return
 		} else if errors.Is(err, store.ErrAlreadyExists) {
 			// Another account, local or federated, already holds this username.
@@ -211,6 +213,10 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 		s.writeError(w, http.StatusUnauthorized, "SSO session already ended")
 		return
 	}
+	if errors.Is(err, store.ErrLoginExpired) {
+		s.writeError(w, http.StatusUnauthorized, ssoLoginExpired)
+		return
+	}
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, "Session creation failed")
 		return
@@ -247,6 +253,10 @@ func (s *Server) applySSORole(w http.ResponseWriter, r *http.Request, user *stor
 	err = s.store.Users().ChangeRole(r.Context(), user.ID, from, role, begun)
 	if errors.Is(err, store.ErrRoleWithdrawn) {
 		return true
+	}
+	if errors.Is(err, store.ErrLoginExpired) {
+		s.writeError(w, http.StatusUnauthorized, ssoLoginExpired)
+		return false
 	}
 	if errors.Is(err, store.ErrAlreadyExists) {
 		s.writeError(w, http.StatusConflict, "Your account changed while you were signing in; sign in again")

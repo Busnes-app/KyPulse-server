@@ -71,13 +71,12 @@ deliveries of the earlier pairing fail the signature check (401).
 A sign-in that is under way when a delivery arrives does not bring back what it took. After a
 removal it is refused, even if the person has been assigned again meanwhile (401); after a
 delivery without the administrator role it signs in as a viewer. The person signs in again to get
-what KyIdentity says now. A sign-in must be finished within five minutes.
+what KyIdentity says now. A sign-in must be finished within five minutes. Both are measured by the
+database's clock, so the clocks of KyPulse's hosts and of KyIdentity do not matter here.
 
-KyPulse 0.6.1 and earlier keep one revision per installer-owned identity, whatever the pairing.
-Such a version may run beside this one during an update: both read and write that revision, so
-neither applies a delivery older than the other's. If KyPulse is paired again within ten minutes
-of the last delivery an earlier version applied, the new pairing's deliveries to these identities
-are answered 503 until then, and KyIdentity repeats them.
+Earlier versions kept one revision per installer-owned identity, whatever the pairing, so stop every
+running instance before you start this version ([Running](RUNNING.md)). Its first start takes
+those revisions over for the pairing in effect. Pair KyPulse again only after that start.
 
 The pre-release KySignOn format (`hex(HMAC-SHA256(body))` in
 `X-KySignOn-Signature`, no revision) is retired: `/api/sso/kysignon/sync` answers it 410

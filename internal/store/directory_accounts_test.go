@@ -20,9 +20,9 @@ func removal(subject string, revision uint64) store.DirectoryUpdate {
 	return store.DirectoryUpdate{Pairing: "pairing-1", Issuer: "https://identity.test", Subject: subject, Event: "user.deactivated", Digest: strings.Repeat("b", 64), Revision: revision, Provisions: true}
 }
 
-func ssoSession(st store.Store, u *store.User, token string) error {
+func ssoSession(st store.Store, u *store.User, token string, begun time.Time) error {
 	now := time.Now().UTC()
-	return st.Sessions().CreateSession(context.Background(), &store.Session{TokenHash: token, UserID: u.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}, u.Credentials())
+	return st.Sessions().CreateSession(context.Background(), &store.Session{TokenHash: token, UserID: u.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour), Begun: &begun}, u.Credentials())
 }
 
 // Installs from before the unique index can hold several accounts of one subject. The first start
@@ -48,7 +48,7 @@ func TestDuplicateSubjectsAreSettledOnce(t *testing.T) {
 		if err := st.Users().CreateUser(ctx, u); err != nil {
 			t.Fatal(err)
 		}
-		if err := ssoSession(st, u, "session-"+id); err != nil {
+		if err := ssoSession(st, u, "session-"+id, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -165,10 +165,11 @@ func TestDirectoryRemovalRacesFirstSignIn(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Add(2)
 		var signIn, applied error
+		begun := time.Now()
 		go func() {
 			defer wg.Done()
-			if signIn = st.Users().CreateUser(ctx, u); signIn == nil {
-				signIn = ssoSession(st, u, "session-"+sub)
+			if signIn = st.Users().CreateSSOUser(ctx, u, begun); signIn == nil {
+				signIn = ssoSession(st, u, "session-"+sub, begun)
 			}
 		}()
 		go func() {

@@ -24,17 +24,16 @@ type DirectoryUpdate struct {
 	Assigned, Admin, RolesSent, Provisions  bool
 }
 
-// directoryFence is the last delivery applied. Pairing is set only in the copy released versions
-// read (releasedFence); a row one of them wrote names none.
+// directoryFence is the last delivery applied.
 type directoryFence struct {
 	Revision uint64 `json:"revision"`
 	Digest   string `json:"digest"`
-	Pairing  string `json:"pairing,omitempty"`
 }
 
-// errDirectoryUnsettled is temporary: a released version wrote its fence row so recently that this
-// delivery may be older than the one it applied. The sender retries, and nothing was changed.
-var errDirectoryUnsettled = errors.New("a directory delivery of another version was applied just now")
+// ErrOlderVersionRunning is temporary: an earlier version applied a delivery after this one started,
+// so the two would undo each other's. Nothing was changed. It ends when every older instance is
+// stopped and this one is restarted (AdoptDirectoryFences).
+var ErrOlderVersionRunning = errors.New("an older version is running on this database")
 
 // ErrDirectoryRefused covers a conflicting installer identity, a person no sign-in could create,
 // an unsupported event or a stale/conflicting revision. The sender keeps the event and an
@@ -43,11 +42,6 @@ var ErrDirectoryRefused = errors.New("directory update refused")
 
 // directoryRowsAffected reads the users update's count; a test replaces it to make the read fail.
 var directoryRowsAffected = sql.Result.RowsAffected
-
-// directoryUnsettled is how long a fence row that names no pairing counts. A delivery overtaken by
-// the one that wrote it is received within twice the five minutes its signature is valid for,
-// whatever the sender's clock; after that the row can only stop a connector paired again.
-const directoryUnsettled = 10 * time.Minute
 
 type directoryAccount struct{ id, role, status string }
 
@@ -97,16 +91,20 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 	if err != nil {
 		return err
 	}
+	if owned != nil {
+		if raw, err := s.directorySetting(ctx, tx, earlierFenceKey(owned.UserID)); err != nil {
+			return err
+		} else if raw != "" {
+			return ErrOlderVersionRunning
+		}
+	}
 	// Each pairing counts for itself: a connector paired again starts at revision 1, and its
-	// removals must not wait until it passes the old one. Under "installer.", which the settings
-	// route never returns.
-	hash := sha256.Sum256([]byte(u.Pairing + "\x00" + u.Issuer + "\x00" + u.Subject))
-	fenceKey := "installer.directory." + hex.EncodeToString(hash[:])
+	// removals must not wait until it passes the old one.
+	fenceKey := directoryFenceKey(u.Pairing, u.Issuer, u.Subject)
 	raw, err := s.directorySetting(ctx, tx, fenceKey)
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
 	if raw != "" {
 		var last directoryFence
 		if err = json.Unmarshal([]byte(raw), &last); err != nil {
@@ -119,10 +117,9 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 			return nil // a retry of the delivery already applied
 		}
 	}
-	if owned != nil {
-		if applied, err := s.releasedFence(ctx, tx, owned.UserID, u, now); err != nil || applied {
-			return err
-		}
+	now, err := databaseNow(ctx, s, tx)
+	if err != nil {
+		return err
 	}
 	assigned := u.Assigned && u.Event != "user.deactivated" && u.Event != "user.deleted"
 	removed := !assigned || owned != nil && owned.Role == RoleAdmin && !u.Admin
@@ -159,15 +156,9 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 			return err
 		}
 	}
-	fences := map[string]directoryFence{fenceKey: {Revision: u.Revision, Digest: u.Digest}}
-	if owned != nil {
-		fences[releasedFenceKey(owned.UserID)] = directoryFence{u.Revision, u.Digest, u.Pairing}
-	}
-	for key, fence := range fences {
-		raw, _ := json.Marshal(fence)
-		if err = s.putDirectorySetting(ctx, tx, key, string(raw), now); err != nil {
-			return err
-		}
+	fence, _ := json.Marshal(directoryFence{u.Revision, u.Digest})
+	if err = s.putDirectorySetting(ctx, tx, fenceKey, string(fence), now); err != nil {
+		return err
 	}
 	if !changed {
 		return tx.Commit()
@@ -192,38 +183,79 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 	return nil
 }
 
-// releasedFenceKey is the one fence row of an installer-owned identity in versions up to 0.6.1.
-func releasedFenceKey(userID string) string { return "installer.directory." + userID }
+// directoryFenceKey is the setting that holds the person's fence for one pairing. It is under
+// "installer.", which the settings route never returns.
+func directoryFenceKey(pairing, issuer, subject string) string {
+	hash := sha256.Sum256([]byte(pairing + "\x00" + issuer + "\x00" + subject))
+	return "installer.directory." + hex.EncodeToString(hash[:])
+}
 
-// releasedFence compares u with the fence row of versions up to 0.6.1, which may still run beside
-// this one during an update; ApplyDirectory keeps writing it so they refuse what is older. A row
-// that names a pairing is a copy of a fence already compared, or of an earlier pairing and
-// starts again. One that names none was written by such a version: a newer revision applies, the
-// same delivery is done, and an older one is temporary until the row is directoryUnsettled old.
-// Remove it, and its writes, in the release after this one.
-func (s *SQLStore) releasedFence(ctx context.Context, tx *sql.Tx, userID string, u DirectoryUpdate, now time.Time) (applied bool, err error) {
-	var raw string
-	var written time.Time
-	err = tx.QueryRowContext(ctx, s.rebind(`SELECT value,updated_at FROM server_settings WHERE key=?`), releasedFenceKey(userID)).Scan(&raw, &written)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+// earlierFenceKey is the one fence row of an installer-owned identity in versions before pairings
+// had their own.
+func earlierFenceKey(userID string) string { return "installer.directory." + userID }
+
+// AdoptDirectoryFences runs at each start, before any delivery, and takes over the fence rows of an
+// earlier version: each becomes the floor of pairing, the one in effect now, unless that pairing is
+// already past it, and the old row is deleted. Afterwards it finds nothing, so a row that appears
+// later was written by an older instance still running (ErrOlderVersionRunning). Instances starting
+// together take the lock in turn.
+func (s *SQLStore) AdoptDirectoryFences(ctx context.Context, pairing string) error {
+	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
-	var last directoryFence
-	if err = json.Unmarshal([]byte(raw), &last); err != nil {
-		return false, err
+	defer conn.Close()
+	unlock, err := s.users.lockUsernamesOn(ctx, conn)
+	if err != nil {
+		return err
 	}
-	switch {
-	case last.Pairing != "" || u.Revision > last.Revision:
-		return false, nil
-	case u.Revision == last.Revision && u.Digest == last.Digest:
-		return true, nil
-	case now.Sub(written) < directoryUnsettled:
-		return false, errDirectoryUnsettled
+	defer unlock()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return false, nil
+	defer tx.Rollback()
+	// SQLite has no such lock: this write takes the database's before the first read, so a second
+	// instance waits here instead of failing on a snapshot gone stale.
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE server_settings SET key=key WHERE key=?`), InstallerConfigKey); err != nil {
+		return err
+	}
+	owned, err := s.users.installerAccounts(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for id, identity := range owned {
+		raw, err := s.directorySetting(ctx, tx, earlierFenceKey(id))
+		if err != nil {
+			return err
+		}
+		if raw == "" {
+			continue
+		}
+		key := directoryFenceKey(pairing, identity.Issuer, identity.Subject)
+		current, err := s.directorySetting(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		var earlier, last directoryFence
+		if err := json.Unmarshal([]byte(raw), &earlier); err != nil {
+			return err
+		}
+		if current != "" {
+			if err := json.Unmarshal([]byte(current), &last); err != nil {
+				return err
+			}
+		}
+		if earlier.Revision > last.Revision {
+			if err := s.putDirectorySetting(ctx, tx, key, raw, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM server_settings WHERE key=?`), earlierFenceKey(id)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // directorySetting reads one setting on tx, "" when it is absent.

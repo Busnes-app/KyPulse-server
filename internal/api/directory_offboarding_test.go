@@ -61,12 +61,6 @@ func deliverAs(t *testing.T, srv *api.Server, secret, event, sub string, rev int
 	return w.Code
 }
 
-// laterLogin is a sign-in KyIdentity vouched for after everything delivered so far: iat has whole
-// seconds, so one from a delivery's own second counts as before it.
-func laterLogin(srv *api.Server, idp *fakeIdP, sub, sid string) *httptest.ResponseRecorder {
-	return ssoLoginAt(srv, idp, sub, sid, time.Now().Add(time.Second))
-}
-
 const (
 	pulseAdmin = `[{"value":"kypulse.admin"}]`
 	noRoles    = `[]`
@@ -106,13 +100,13 @@ func TestDirectoryOffboardsSignInAccounts(t *testing.T) {
 		t.Fatalf("admin loss not applied at once: %s %s", u.Role, u.Status)
 	}
 	idp.role = "viewer"
-	session = sessionCookie(t, laterLogin(srv, idp, "alice", "sid-2"))
+	session = sessionCookie(t, ssoLogin(srv, idp, "alice", "sid-2"))
 	apply("user.updated", 4, true, pulseAdmin, 204)
 	if u := account(); u.Role != store.RoleViewer || !signedIn(srv, session) {
 		t.Fatalf("a delivery granted admin: %s", u.Role)
 	}
 	idp.role = "admin"
-	session = sessionCookie(t, laterLogin(srv, idp, "alice", "sid-3"))
+	session = sessionCookie(t, ssoLogin(srv, idp, "alice", "sid-3"))
 	if account().Role != store.RoleAdmin {
 		t.Fatal("the next sign-in did not grant admin")
 	}
@@ -133,7 +127,7 @@ func TestDirectoryOffboardsSignInAccounts(t *testing.T) {
 			t.Fatal("a refused delivery restored access")
 		}
 		apply("user.updated", rev+1, true, pulseAdmin, 204)
-		session = sessionCookie(t, laterLogin(srv, idp, "alice", fmt.Sprintf("sid-on-%d", i)))
+		session = sessionCookie(t, ssoLogin(srv, idp, "alice", fmt.Sprintf("sid-on-%d", i)))
 		if !signedIn(srv, session) {
 			t.Fatalf("no sign-in after the return from %s", event)
 		}
@@ -167,19 +161,19 @@ func TestDirectoryRemovalWithoutAnAccount(t *testing.T) {
 	}
 	noAccount("a login from before the removal", ssoCallbackBegun(srv, idp.Client(), before), http.StatusForbidden)
 	for range 2 {
-		noAccount("a login begun after the removal", laterLogin(srv, idp, "bob", "sid-1"), http.StatusForbidden)
+		noAccount("a login begun after the removal", ssoLogin(srv, idp, "bob", "sid-1"), http.StatusForbidden)
 	}
 	if code := deliver("user.updated", "bob", 1, true, noRoles); code != 422 {
 		t.Fatal("an assignment older than the removal", code)
 	}
-	noAccount("a login after an older assignment", laterLogin(srv, idp, "bob", "sid-1"), http.StatusForbidden)
+	noAccount("a login after an older assignment", ssoLogin(srv, idp, "bob", "sid-1"), http.StatusForbidden)
 	// The connector is paired again: its assignment lifts what the earlier pairing removed.
 	if err := st.ApplyDirectory(context.Background(), store.DirectoryUpdate{Pairing: "another", Issuer: "https://id.example", Subject: "bob", Event: "user.updated", Digest: strings.Repeat("a", 64), Revision: 1, Assigned: true, Provisions: true}); err != nil {
 		t.Fatal(err)
 	}
 	idp.sub, idp.sid, idp.iat = "bob", "sid-1", time.Now().Add(30*time.Second)
 	noAccount("a login from before the removal, assigned again", ssoCallbackBegun(srv, idp.Client(), before), http.StatusUnauthorized)
-	if w := laterLogin(srv, idp, "bob", "sid-1"); sessionCookie(t, w) == nil {
+	if w := ssoLogin(srv, idp, "bob", "sid-1"); sessionCookie(t, w) == nil {
 		t.Fatal("a login after the new assignment", w.Code)
 	}
 	if code := deliver("user.updated", "carol", 7, true, noRoles); code != 204 {
@@ -349,8 +343,8 @@ func TestDirectoryOutranksASignInUnderWay(t *testing.T) {
 				if tc.code == http.StatusFound && !signedIn(srv, sessionCookie(t, w)) {
 					t.Fatal("the sign-in has no session")
 				}
-				// A sign-in begun and vouched for afterwards gets what KyIdentity says.
-				if w := laterLogin(srv, idp, sub, "sid-later-"+sub); w.Code != http.StatusFound {
+				// A sign-in begun afterwards gets what KyIdentity says.
+				if w := ssoLogin(srv, idp, sub, "sid-later-"+sub); w.Code != http.StatusFound {
 					t.Fatalf("a later sign-in: %d %s", w.Code, w.Body)
 				}
 				if u, err := st.Users().GetUserBySSO(ctx, "kysignon", sub); err != nil || u.Role != store.RoleAdmin {
@@ -361,7 +355,7 @@ func TestDirectoryOutranksASignInUnderWay(t *testing.T) {
 	}
 }
 
-// The browser holds the start of its sign-in, so a moved, unsigned, foreign or old one is refused.
+// The browser holds the start of its sign-in, so a moved, unsigned or foreign one is refused.
 func TestSSOLoginStartIsSigned(t *testing.T) {
 	srv, st, idp, _ := offboardingServer(t)
 	idp.sub, idp.sid = "alice", "sid-1"
@@ -381,7 +375,6 @@ func TestSSOLoginStartIsSigned(t *testing.T) {
 		"unsigned":           "n1",
 		"empty":              "",
 		"of another sign-in": api.SSOLoginProofForTest(srv, "s2", "n1", time.Now()),
-		"too old":            api.SSOLoginProofForTest(srv, "s1", "n1", time.Now().Add(-5*time.Minute)),
 	} {
 		if w := try(value); w.Code != http.StatusBadRequest || hasSession(w) {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
@@ -392,5 +385,62 @@ func TestSSOLoginStartIsSigned(t *testing.T) {
 	}
 	if w := try(good); !hasSession(w) {
 		t.Fatalf("the unchanged sign-in: %d %s", w.Code, w.Body)
+	}
+}
+
+// fixedClock is a database whose clock reads at.
+type fixedClock struct {
+	store.Store
+	at time.Time
+}
+
+func (f fixedClock) Now(context.Context) (time.Time, error) { return f.at, nil }
+
+// The start of a sign-in is the database's time, whatever this server's clock says.
+func TestSSOLoginStartIsTheDatabaseTime(t *testing.T) {
+	srv, st, idp, _ := offboardingServer(t)
+	at := time.Now().Add(-3 * time.Minute).UTC().Truncate(time.Microsecond)
+	api.SetStoreForTest(srv, fixedClock{st, at})
+	defer api.SetStoreForTest(srv, st)
+	req := httptest.NewRequest(http.MethodGet, "/api/sso/kysignon/login", nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req.WithContext(oidc.ClientContext(req.Context(), idp.Client())))
+	for _, c := range w.Result().Cookies() {
+		if strings.HasPrefix(c.Name, "ky_nonce_") {
+			if parts := strings.Split(c.Value, "."); len(parts) != 3 || parts[1] != fmt.Sprint(at.UnixMicro()) {
+				t.Fatalf("the start is %q, want %d", c.Value, at.UnixMicro())
+			}
+			return
+		}
+	}
+	t.Fatalf("no nonce cookie: %d %s", w.Code, w.Body)
+}
+
+// A callback held after the token exchange until the sign-in is past its window grants nothing.
+func TestSSOCallbackHeldPastTheWindow(t *testing.T) {
+	srv, st, idp, _ := offboardingServer(t)
+	ctx := context.Background()
+	if err := st.Users().CreateUser(ctx, &store.User{ID: "usr_held", Username: "held", Role: store.RoleViewer, Status: "active", SSOProvider: "kysignon", SSOSubject: "held"}); err != nil {
+		t.Fatal(err)
+	}
+	for sub, role := range map[string]string{"held": "admin", "held-viewer": "", "held-new": "admin"} {
+		if sub == "held-viewer" {
+			if err := st.Users().CreateUser(ctx, &store.User{ID: "usr_" + sub, Username: sub, Role: store.RoleViewer, Status: "active", SSOProvider: "kysignon", SSOSubject: sub}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hold := 300 * time.Millisecond
+		begun := time.Now().Add(-5*time.Minute + hold - time.Millisecond)
+		api.SetStoreForTest(srv, heldStore{st, heldUsers{st.Users(), func() { time.Sleep(hold) }, func() {}}})
+		idp.sub, idp.sid, idp.iat, idp.role = sub, "sid-"+sub, time.Now(), role
+		w := ssoCallbackBegun(srv, idp.Client(), begun)
+		api.SetStoreForTest(srv, st)
+		if w.Code != http.StatusUnauthorized || hasSession(w) {
+			t.Fatalf("%s: %d %s", sub, w.Code, w.Body)
+		}
+		u, err := st.Users().GetUserBySSO(ctx, "kysignon", sub)
+		if sub == "held-new" && !errors.Is(err, store.ErrNotFound) || sub != "held-new" && (err != nil || u.Role != store.RoleViewer) {
+			t.Fatalf("%s: %+v %v", sub, u, err)
+		}
 	}
 }
