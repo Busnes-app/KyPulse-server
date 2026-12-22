@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/Busnes-app/ky-primitives/logging"
 	"github.com/Busnes-app/kypulse-server/internal/store"
 )
 
@@ -50,3 +51,9 @@ func LoginWindowsForTest(s *Server) int {
 	defer s.attemptsMu.Unlock()
 	return len(s.logins)
 }
+
+// SetLoggerForTest swaps the server's logger, so a test can read its lines.
+func SetLoggerForTest(s *Server, lg *logging.Logger) { s.lg = lg }
+
+// NoteLegacyDirectoryForTest counts one refused old-format directory delivery at now.
+func NoteLegacyDirectoryForTest(s *Server, now time.Time) { s.noteLegacyDirectory(now) }

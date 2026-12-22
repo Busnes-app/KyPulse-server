@@ -50,7 +50,7 @@ inactive, and its sessions and pending MFA challenges end in the same transactio
 assigned revision restores sign-in. Roles never change through the directory, so a viewer is
 never promoted. The pre-release KySignOn format (`hex(HMAC-SHA256(body))` in
 `X-KySignOn-Signature`, no revision) is retired: `/api/sso/kysignon/sync` answers it 410
-`directory_format_retired` and changes nothing. KyIdentity 0.4.0 and later send syncauth v1.
+`directory_format_retired` and changes nothing; any other non-`v1=` signature, or none, is 401. KyIdentity 0.4.0 and later send syncauth v1. A delivery the database could not confirm is answered 503 with nothing changed, so KyIdentity retries it.
 
 The application is a monitoring/control product; administrator access does not grant
 ordinary mail, notes, drive or vault content access in other products.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Busnes-app/ky-primitives/logging"
@@ -211,12 +213,62 @@ func (s *Server) applySSORole(w http.ResponseWriter, r *http.Request, user *stor
 	return true
 }
 
-// evDirectoryLegacyRefused records a delivery in the retired KySignOn directory format.
-var evDirectoryLegacyRefused = logging.DeclareEvent("directory_legacy_refused", "directory delivery in the retired KySignOn format refused; update KyIdentity", slog.LevelWarn)
+// evDirectoryLegacyRefused records deliveries in the retired KySignOn directory format: at most
+// once an hour, with how many were refused since the previous line and nothing from a request.
+var evDirectoryLegacyRefused = logging.DeclareEvent("directory_legacy_refused", "directory deliveries in the retired KySignOn format refused; update KyIdentity", slog.LevelWarn)
+
+var directoryLegacyCount = logging.DeclareInt("refused")
+
+// legacyDirectoryLogEvery bounds how often a refused old-format delivery is logged.
+const legacyDirectoryLogEvery = time.Hour
+
+// legacyDirectoryRefusals counts old-format deliveries between two log lines.
+type legacyDirectoryRefusals struct {
+	mu     sync.Mutex
+	count  int64
+	logged time.Time
+}
+
+// noteLegacyDirectory counts one refused old-format delivery and logs the count when the previous
+// line is an hour old or there was none.
+func (s *Server) noteLegacyDirectory(now time.Time) {
+	l := &s.legacyDirectory
+	l.mu.Lock()
+	l.count++
+	n := l.count
+	due := l.logged.IsZero() || now.Sub(l.logged) >= legacyDirectoryLogEvery
+	if due {
+		l.count, l.logged = 0, now
+	}
+	l.mu.Unlock()
+	if due {
+		s.lg.Log(context.Background(), evDirectoryLegacyRefused, directoryLegacyCount(n))
+	}
+}
+
+// legacyDirectorySignature reports the retired format's signature: the bare lowercase hex
+// HMAC-SHA256 of the body, in X-KySignOn-Signature or X-Signature-SHA256.
+func legacyDirectorySignature(r *http.Request) bool {
+	sig := r.Header.Get(syncauth.HeaderSignature)
+	if sig == "" {
+		sig = r.Header.Get("X-Signature-SHA256")
+	}
+	if len(sig) != 64 {
+		return false
+	}
+	for _, c := range sig {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // handleKySignOnSyncWebhook is the directory route a KyIdentity connector may still name. A
 // syncauth v1 delivery is the installer directory's. The pre-release KySignOn format (hex HMAC of a
-// flat body, no revision) is retired: no released KyIdentity sends it, so it is refused for good.
+// flat body, no revision) is retired: no released KyIdentity sends it, so it is refused for good
+// with 410. Any other signature header, or none, is 401 as on the installer route. Neither reads
+// the body or checks a signature, and only the 410 is counted toward the hourly log line.
 func (s *Server) handleKySignOnSyncWebhook(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -226,7 +278,11 @@ func (s *Server) handleKySignOnSyncWebhook(w http.ResponseWriter, r *http.Reques
 		s.handleInstallerDirectory(w, r)
 		return
 	}
-	s.lg.Log(r.Context(), evDirectoryLegacyRefused)
+	if !legacyDirectorySignature(r) {
+		s.writeError(w, http.StatusUnauthorized, "Invalid directory signature")
+		return
+	}
+	s.noteLegacyDirectory(time.Now())
 	s.writeJSON(w, http.StatusGone, map[string]string{"error": "Update KyIdentity to 0.4.0 or later; this directory format is no longer accepted", "code": "directory_format_retired"})
 }
 

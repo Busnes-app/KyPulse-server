@@ -149,6 +149,9 @@ type Server struct {
 	// upload, and the pairing claim. StopDetached cancels it; a dropped connection does not.
 	stopping     context.Context
 	stopDetached context.CancelFunc
+
+	// legacyDirectory throttles the retired directory format's log line.
+	legacyDirectory legacyDirectoryRefusals
 }
 
 // StopDetached aborts the slow legs of every detached handler in flight: a backup's snapshot
