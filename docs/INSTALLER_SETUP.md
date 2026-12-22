@@ -54,7 +54,11 @@ Accounts a KyIdentity sign-in created follow the same deliveries, matched by sub
 subject has [one account](RUNNING.md)). They differ in one point: an
 administrator who loses the role becomes a viewer and is signed out, instead of inactive. A
 delivery never grants administrator; the next sign-in does. The removal of a person KyPulse has no
-account for is acknowledged (204). The
+account for is acknowledged (204) and kept: like an inactive account, they cannot sign in (403) and
+no account is created, however long ago the removal was, until KyIdentity assigns them again. If
+they should have access and are refused, use Resync on the connector in KyIdentity, or set the
+connector up again if there is none any more; KyPulse itself has no way to lift it. The record
+holds a hash of the person's subject and the time. The
 assignment of such a person is acknowledged when sign-in creates accounts
 (`KYPULSE_SSO_AUTO_PROVISION`) and refused (422) when it does not, because they could not sign in.
 Deliveries reach these accounts only if KyIdentity has a connector for KyPulse, signing with
@@ -65,7 +69,7 @@ set it here and restart. From then on the new pairing counts its own revisions f
 deliveries of the earlier pairing fail the signature check (401).
 
 A sign-in that is under way when a delivery arrives does not bring back what it took. After a
-removal it is refused (401), even if the person has been assigned again meanwhile; after a
+removal it is refused, even if the person has been assigned again meanwhile (401); after a
 delivery without the administrator role it signs in as a viewer. The person signs in again to get
 what KyIdentity says now. A sign-in must be finished within five minutes.
 

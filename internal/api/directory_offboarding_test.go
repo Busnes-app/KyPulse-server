@@ -144,7 +144,8 @@ func TestDirectoryOffboardsSignInAccounts(t *testing.T) {
 }
 
 // A person KyPulse has never seen: both answers are 204, since a sign-in would create them. The
-// removal also stops a login KyIdentity issued before it, and its revision is remembered.
+// removal stops every login, whenever it began, until KyIdentity assigns the person again; after
+// that, one begun before the removal is still refused.
 func TestDirectoryRemovalWithoutAnAccount(t *testing.T) {
 	srv, st, idp, deliver := offboardingServer(t)
 	if code := deliver("user.created", "bob", 1, true, noRoles); code != 204 {
@@ -154,11 +155,32 @@ func TestDirectoryRemovalWithoutAnAccount(t *testing.T) {
 		t.Fatal("removal of a person who never signed in", code)
 	}
 	idp.sub, idp.sid, idp.iat = "bob", "sid-1", time.Now().Add(30*time.Second) // a clock ahead
-	if w := ssoCallbackBegun(srv, idp.Client(), time.Now().Add(-time.Second)); w.Code != http.StatusUnauthorized {
-		t.Fatal("a login from before the removal", w.Code)
+	before := time.Now().Add(-time.Second)
+	noAccount := func(when string, w *httptest.ResponseRecorder, want int) {
+		t.Helper()
+		if w.Code != want {
+			t.Fatalf("%s: %d, want %d", when, w.Code, want)
+		}
+		if _, err := st.Users().GetUserBySSO(context.Background(), "kysignon", "bob"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%s created an account: %v", when, err)
+		}
 	}
-	if _, err := st.Users().GetUserBySSO(context.Background(), "kysignon", "bob"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal("a login from before the removal created an account", err)
+	noAccount("a login from before the removal", ssoCallbackBegun(srv, idp.Client(), before), http.StatusForbidden)
+	for range 2 {
+		noAccount("a login begun after the removal", laterLogin(srv, idp, "bob", "sid-1"), http.StatusForbidden)
+	}
+	if code := deliver("user.updated", "bob", 1, true, noRoles); code != 422 {
+		t.Fatal("an assignment older than the removal", code)
+	}
+	noAccount("a login after an older assignment", laterLogin(srv, idp, "bob", "sid-1"), http.StatusForbidden)
+	// The connector is paired again: its assignment lifts what the earlier pairing removed.
+	if err := st.ApplyDirectory(context.Background(), store.DirectoryUpdate{Pairing: "another", Issuer: "https://id.example", Subject: "bob", Event: "user.updated", Digest: strings.Repeat("a", 64), Revision: 1, Assigned: true, Provisions: true}); err != nil {
+		t.Fatal(err)
+	}
+	idp.sub, idp.sid, idp.iat = "bob", "sid-1", time.Now().Add(30*time.Second)
+	noAccount("a login from before the removal, assigned again", ssoCallbackBegun(srv, idp.Client(), before), http.StatusUnauthorized)
+	if w := laterLogin(srv, idp, "bob", "sid-1"); sessionCookie(t, w) == nil {
+		t.Fatal("a login after the new assignment", w.Code)
 	}
 	if code := deliver("user.updated", "carol", 7, true, noRoles); code != 204 {
 		t.Fatal(code)

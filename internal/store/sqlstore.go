@@ -120,6 +120,11 @@ func (u *userStore) CreateUser(ctx context.Context, user *User) error {
 
 func (u *userStore) CreateSSOUser(ctx context.Context, user *User, begun time.Time) error {
 	return u.createUser(ctx, user, func(tx *sql.Tx) error {
+		if at, err := u.store.directorySetting(ctx, tx, directoryRemovedKey(user.SSOSubject)); err != nil {
+			return err
+		} else if at != "" {
+			return ErrDirectoryRemoved
+		}
 		removed, err := u.store.directoryTook(ctx, tx, directoryRemoved, user.SSOSubject, begun)
 		if err != nil {
 			return err

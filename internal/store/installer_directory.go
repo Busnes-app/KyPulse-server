@@ -57,7 +57,8 @@ type directoryAccount struct{ id, role, status string }
 // it active again. An admin the delivery no longer names admin becomes a viewer and is
 // signed out, unless the installer owns the account, whose role never changes. A delivery never
 // grants admin: the next sign-in does. A person without an account needs nothing now, but the
-// revision is kept. A sign-in begun before the delivery never brings back what it took: after a
+// revision is kept, and a removal is too: no sign-in creates one until a delivery assigns the
+// person again (ErrDirectoryRemoved). A sign-in begun before the delivery never brings back what it took: after a
 // removal it is refused, and after one that names no admin it signs in as a viewer at most
 // (rememberDirectory).
 func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error {
@@ -138,6 +139,9 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 			want.role = RoleViewer
 		}
 	}
+	if err = s.setDirectoryRemoved(ctx, tx, u.Subject, removed, now); err != nil {
+		return err
+	}
 	if removed {
 		if err = s.rememberDirectory(ctx, tx, directoryRemoved, u.Subject, now); err != nil {
 			return err
@@ -161,7 +165,7 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 	}
 	for key, fence := range fences {
 		raw, _ := json.Marshal(fence)
-		if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO server_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`), key, string(raw), now); err != nil {
+		if err = s.putDirectorySetting(ctx, tx, key, string(raw), now); err != nil {
 			return err
 		}
 	}
@@ -230,6 +234,11 @@ func (s *SQLStore) directorySetting(ctx context.Context, tx *sql.Tx, key string)
 		return "", nil
 	}
 	return v, err
+}
+
+func (s *SQLStore) putDirectorySetting(ctx context.Context, tx *sql.Tx, key, value string, now time.Time) error {
+	_, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO server_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`), key, value, now)
+	return err
 }
 
 // directoryOwned returns the installer's record of the person, nil when it holds none. A record

@@ -67,8 +67,9 @@ type UserStore interface {
 	// ErrRoleWithdrawn when to is admin and the sign-in began at or before a directory delivery
 	// that named the person none.
 	ChangeRole(ctx context.Context, userID, from, to string, begun time.Time) error
-	// CreateSSOUser is CreateUser for a sign-in begun at begun. ErrSSOSessionEnded when a
-	// directory delivery removed the person since; one that named them no admin makes them a viewer.
+	// CreateSSOUser is CreateUser for a sign-in begun at begun. ErrDirectoryRemoved while the
+	// directory's last delivery removed the person; ErrSSOSessionEnded when one did since begun and
+	// they are assigned again; one that named them no admin since makes them a viewer.
 	CreateSSOUser(ctx context.Context, u *User, begun time.Time) error
 	ResetAdminPassword(ctx context.Context, userID, newHash string) error
 	CompletePasswordChange(ctx context.Context, userID, oldHash, newHash, ip string) error

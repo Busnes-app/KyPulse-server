@@ -162,7 +162,10 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 			SSOProvider: "kysignon",
 			SSOSubject:  claims.Subject,
 		}
-		if err := s.store.Users().CreateSSOUser(r.Context(), user, begun); errors.Is(err, store.ErrSSOSessionEnded) {
+		if err := s.store.Users().CreateSSOUser(r.Context(), user, begun); errors.Is(err, store.ErrDirectoryRemoved) {
+			s.writeError(w, http.StatusForbidden, "Account is disabled or inactive")
+			return
+		} else if errors.Is(err, store.ErrSSOSessionEnded) {
 			s.writeError(w, http.StatusUnauthorized, "SSO session already ended")
 			return
 		} else if errors.Is(err, store.ErrAlreadyExists) {
