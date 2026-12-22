@@ -54,12 +54,44 @@ func (s *Server) handleKySignOnLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	begun, err := s.store.Now(r.Context())
+	if err != nil {
+		s.lg.Log(r.Context(), evSSOFailed, logging.Err(err))
+		s.writeError(w, http.StatusServiceUnavailable, "SSO is unavailable")
+		return
+	}
+
 	// Verifier and nonce live in short-lived cookies only the callback receives.
 	s.setSSOCookie(w, "ky_pkce_"+state, verifier, 300)
-	s.setSSOCookie(w, "ky_nonce_"+state, nonce, 300)
+	s.setSSOCookie(w, "ky_nonce_"+state, s.ssoLoginProof(state, nonce, begun), 300)
 
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
+
+// ssoLoginProof is the nonce cookie of a sign-in begun at begun: the nonce, that time on the
+// database's clock and a MAC over both and the state. Without the MAC the browser could move the
+// start past a directory delivery. The store refuses a start too long ago when it grants something.
+func (s *Server) ssoLoginProof(state, nonce string, begun time.Time) string {
+	value := nonce + "." + strconv.FormatInt(begun.UnixMicro(), 10)
+	return value + "." + s.ssoLoginMAC(state, value)
+}
+
+func (s *Server) ssoLoginMAC(state, value string) string {
+	return crypto.ComputeHMACSHA256([]byte("kypulse:sso-login\x00"+state+"\x00"+value), s.config.Security.SessionSecret)
+}
+
+// readSSOLoginProof returns the nonce and the start of an ssoLoginProof made for state.
+func (s *Server) readSSOLoginProof(state, proof string) (nonce string, begun time.Time, ok bool) {
+	parts := strings.Split(proof, ".")
+	if len(parts) != 3 || !hmac.Equal([]byte(parts[2]), []byte(s.ssoLoginMAC(state, parts[0]+"."+parts[1]))) {
+		return "", time.Time{}, false
+	}
+	us, err := strconv.ParseInt(parts[1], 10, 64)
+	return parts[0], time.UnixMicro(us).UTC(), err == nil
+}
+
+// ssoLoginExpired answers store.ErrLoginExpired.
+const ssoLoginExpired = "This sign-in took too long; sign in again"
 
 const ssoCallbackPath = "/api/sso/kysignon/callback"
 
@@ -95,13 +127,18 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	verifier := cookie.Value
 	nonceCookie, err := r.Cookie("ky_nonce_" + state)
-	if err != nil || nonceCookie.Value == "" {
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, "Invalid or expired SSO nonce")
+		return
+	}
+	nonce, begun, ok := s.readSSOLoginProof(state, nonceCookie.Value)
+	if !ok {
 		s.writeError(w, http.StatusBadRequest, "Invalid or expired SSO nonce")
 		return
 	}
 
 	redirectURI := s.config.Server.AppURL + ssoCallbackPath
-	claims, err := s.kysignon.ExchangeCode(r.Context(), code, verifier, redirectURI, nonceCookie.Value)
+	claims, err := s.kysignon.ExchangeCode(r.Context(), code, verifier, redirectURI, nonce)
 	if err != nil {
 		// The cause may quote the identity provider's response body: log it, never return it.
 		s.lg.Log(r.Context(), evSSOFailed, logging.Err(err))
@@ -124,7 +161,16 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 			SSOProvider: "kysignon",
 			SSOSubject:  claims.Subject,
 		}
-		if err := s.store.Users().CreateUser(r.Context(), user); errors.Is(err, store.ErrAlreadyExists) {
+		if err := s.store.Users().CreateSSOUser(r.Context(), user, begun); errors.Is(err, store.ErrDirectoryRemoved) {
+			s.writeError(w, http.StatusForbidden, "Account is disabled or inactive")
+			return
+		} else if errors.Is(err, store.ErrSSOSessionEnded) {
+			s.writeError(w, http.StatusUnauthorized, "SSO session already ended")
+			return
+		} else if errors.Is(err, store.ErrLoginExpired) {
+			s.writeError(w, http.StatusUnauthorized, ssoLoginExpired)
+			return
+		} else if errors.Is(err, store.ErrAlreadyExists) {
 			// Another account, local or federated, already holds this username.
 			s.writeError(w, http.StatusConflict, "An account with this username already exists here; ask an administrator")
 			return
@@ -145,7 +191,7 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 		// KyIdentity is the authority for an SSO user's role, except an installer-owned
 		// identity's, which the installer directory governs. A token with no role claim
 		// leaves the role as it is.
-		if claimed && !s.applySSORole(w, r, user, role) {
+		if claimed && !s.applySSORole(w, r, user, role, begun) {
 			return
 		}
 	}
@@ -162,9 +208,13 @@ func (s *Server) handleKySignOnCallback(w http.ResponseWriter, r *http.Request) 
 		}
 		stepUpAt = claims.AuthTime
 	}
-	_, _, err = s.sessions.IssueSSOSession(r.Context(), w, r, user, claims.SessionID, claims.IssuedAt, stepUpAt)
+	_, _, err = s.sessions.IssueSSOSession(r.Context(), w, r, user, claims.SessionID, begun, claims.IssuedAt, stepUpAt)
 	if errors.Is(err, store.ErrSSOSessionEnded) {
 		s.writeError(w, http.StatusUnauthorized, "SSO session already ended")
+		return
+	}
+	if errors.Is(err, store.ErrLoginExpired) {
+		s.writeError(w, http.StatusUnauthorized, ssoLoginExpired)
 		return
 	}
 	if err != nil {
@@ -185,8 +235,9 @@ func (s *Server) stepUpMAC(state, started string) string {
 }
 
 // applySSORole moves a non-installer-owned user to role and ends every session they hold,
-// before the new one is issued. It reports false after writing an error.
-func (s *Server) applySSORole(w http.ResponseWriter, r *http.Request, user *store.User, role string) bool {
+// before the new one is issued. Administrator withdrawn since the sign-in began stays withdrawn:
+// they sign in with the role they have. It reports false after writing an error.
+func (s *Server) applySSORole(w http.ResponseWriter, r *http.Request, user *store.User, role string, begun time.Time) bool {
 	if user.Role == role {
 		return true
 	}
@@ -199,7 +250,14 @@ func (s *Server) applySSORole(w http.ResponseWriter, r *http.Request, user *stor
 		return false
 	}
 	from := user.Role
-	err = s.store.Users().ChangeRole(r.Context(), user.ID, from, role)
+	err = s.store.Users().ChangeRole(r.Context(), user.ID, from, role, begun)
+	if errors.Is(err, store.ErrRoleWithdrawn) {
+		return true
+	}
+	if errors.Is(err, store.ErrLoginExpired) {
+		s.writeError(w, http.StatusUnauthorized, ssoLoginExpired)
+		return false
+	}
 	if errors.Is(err, store.ErrAlreadyExists) {
 		s.writeError(w, http.StatusConflict, "Your account changed while you were signing in; sign in again")
 		return false

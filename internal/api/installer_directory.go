@@ -6,18 +6,33 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/Busnes-app/ky-primitives/logging"
 	"github.com/Busnes-app/ky-primitives/syncauth"
+	"github.com/Busnes-app/kypulse-server/internal/crypto"
 	"github.com/Busnes-app/kypulse-server/internal/store"
 )
 
 const directoryMaxBody = 64 << 10
 
+var evOlderVersion = logging.DeclareEvent("directory_older_version_running", "directory deliveries wait: an older KyPulse is running on this database; stop every older instance, then restart this one", slog.LevelError)
+
+// DirectoryPairing names the pairing of a directory signing secret, "" for none. KyIdentity makes a
+// new secret for every pairing, so a delivery of an earlier one fails the signature check.
+func DirectoryPairing(secret string) string {
+	if secret == "" {
+		return ""
+	}
+	return crypto.ComputeHMACSHA256([]byte("kypulse directory pairing"), secret)
+}
+
 // handleInstallerDirectory accepts KyIdentity suite-directory deliveries signed with
-// ky-primitives syncauth v1 under the installer's directory secret.
+// ky-primitives syncauth v1 under the directory secret, for installer-owned and sign-in-created
+// accounts alike.
 func (s *Server) handleInstallerDirectory(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		s.writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -70,13 +85,17 @@ func (s *Server) handleInstallerDirectory(w http.ResponseWriter, r *http.Request
 		admin = admin || role.Value == "kypulse.admin" || role.Value == store.RoleAdmin
 	}
 	sum := sha256.Sum256(append([]byte(event.Type+"\x00"), raw...))
-	err = s.store.ApplyInstallerDirectory(r.Context(), store.DirectoryUpdate{
-		Issuer: issuer, Subject: res.ID, Event: event.Type, Digest: hex.EncodeToString(sum[:]),
+	err = s.store.ApplyDirectory(r.Context(), store.DirectoryUpdate{
+		Pairing: DirectoryPairing(secret), Issuer: issuer, Subject: res.ID, Event: event.Type, Digest: hex.EncodeToString(sum[:]),
 		Revision: revision, Assigned: res.Active != nil && *res.Active, Admin: admin,
+		RolesSent: res.Roles != nil, Provisions: s.config.SSO.AutoProvision,
 	})
 	switch {
 	case errors.Is(err, store.ErrDirectoryRefused):
 		s.writeError(w, http.StatusUnprocessableEntity, "Directory revision or identity refused")
+	case errors.Is(err, store.ErrOlderVersionRunning):
+		s.lg.Log(r.Context(), evOlderVersion)
+		s.writeError(w, http.StatusServiceUnavailable, "Directory unavailable")
 	case err != nil:
 		s.writeError(w, http.StatusServiceUnavailable, "Directory unavailable")
 	default:

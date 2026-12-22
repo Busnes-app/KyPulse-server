@@ -37,11 +37,11 @@ func TestDirectoryUnreadRowCountIsTemporary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	update := store.DirectoryUpdate{Issuer: issuer, Subject: "daily-sub", Event: "user.deactivated", Digest: strings.Repeat("a", 64), Revision: 1}
+	update := store.DirectoryUpdate{Pairing: "pairing-1", Issuer: issuer, Subject: "daily-sub", Event: "user.deactivated", Digest: strings.Repeat("a", 64), Revision: 1}
 
 	unread := errors.New("row count unavailable")
 	restore := store.SetDirectoryRowsAffectedForTest(func(sql.Result) (int64, error) { return 0, unread })
-	err = st.ApplyInstallerDirectory(ctx, update)
+	err = st.ApplyDirectory(ctx, update)
 	restore()
 	if !errors.Is(err, unread) || errors.Is(err, store.ErrDirectoryRefused) {
 		t.Fatalf("an unread row count answered %v; want the read error, not a refusal", err)
@@ -52,14 +52,20 @@ func TestDirectoryUnreadRowCountIsTemporary(t *testing.T) {
 	if _, err := st.Sessions().GetSession(ctx, session.TokenHash); err != nil {
 		t.Fatalf("the failed delivery ended the session: %v", err)
 	}
-	if _, err := st.Settings().GetSetting(ctx, "installer.directory."+daily.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("the failed delivery kept its revision: %v", err)
+	settings, err := st.Settings().GetAllSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range settings {
+		if strings.HasPrefix(k, "installer.directory.") {
+			t.Fatalf("the failed delivery kept its revision: %s", k)
+		}
 	}
 	if _, after, err := st.Audit().ListAuditRecords(ctx, 0, 100); err != nil || after != auditBefore {
 		t.Fatalf("the failed delivery wrote audit: %d -> %d %v", auditBefore, after, err)
 	}
 
-	if err = st.ApplyInstallerDirectory(ctx, update); err != nil {
+	if err = st.ApplyDirectory(ctx, update); err != nil {
 		t.Fatalf("the retried delivery: %v", err)
 	}
 	if u, err := st.Users().GetUserBySSO(ctx, "kysignon", "daily-sub"); err != nil || u.Status != "inactive" {

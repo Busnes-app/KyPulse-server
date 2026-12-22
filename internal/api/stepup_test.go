@@ -72,7 +72,7 @@ func stepUpLogin(t *testing.T, srv *api.Server, idp *fakeIdP, sub string, tamper
 	cb := httptest.NewRequest("GET", "/api/sso/kysignon/callback?code=c&state="+state, nil)
 	cb = cb.WithContext(oidc.ClientContext(cb.Context(), idp.Client()))
 	cb.AddCookie(&http.Cookie{Name: "ky_pkce_" + state, Value: "verifier-verifier-verifier-verifier-verifier"})
-	cb.AddCookie(&http.Cookie{Name: "ky_nonce_" + state, Value: "n1"})
+	cb.AddCookie(&http.Cookie{Name: "ky_nonce_" + state, Value: api.SSOLoginProofForTest(srv, state, "n1", time.Now())})
 	for _, c := range w.Result().Cookies() {
 		if c.Name == "ky_stepup_"+state {
 			if tamper != nil {

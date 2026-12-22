@@ -52,6 +52,9 @@ type Session struct {
 	// StepUpAt is when a KyIdentity step-up sign-in last checked the user's credentials
 	// (the ID token's auth_time); nil for any other sign-in.
 	StepUpAt *time.Time `json:"-"`
+	// Begun is when an SSO sign-in began, by Store.Now, for CreateSession's check against the
+	// directory; nil for a password sign-in. It is not stored.
+	Begun *time.Time `json:"-"`
 }
 
 // AuditRecord logs security and operational events with tamper-evident structure.

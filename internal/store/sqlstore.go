@@ -63,6 +63,12 @@ func newSQLStore(ctx context.Context, db *sql.DB, driver string, auditKey []byte
 		return nil, err
 	}
 
+	// After the audit chain, which records each settlement.
+	if err := s.users.ensureSubjectIndex(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to make SSO subjects unique: %w", err)
+	}
+
 	return s, nil
 }
 
@@ -109,6 +115,36 @@ type userStore struct {
 }
 
 func (u *userStore) CreateUser(ctx context.Context, user *User) error {
+	return u.createUser(ctx, user, nil)
+}
+
+func (u *userStore) CreateSSOUser(ctx context.Context, user *User, begun time.Time) error {
+	return u.createUser(ctx, user, func(tx *sql.Tx) error {
+		if at, err := u.store.directorySetting(ctx, tx, directoryRemovedKey(user.SSOSubject)); err != nil {
+			return err
+		} else if at != "" {
+			return ErrDirectoryRemoved
+		}
+		if err := u.store.checkLogin(ctx, tx, begun); err != nil {
+			return err
+		}
+		removed, err := u.store.directoryTook(ctx, tx, directoryRemoved, user.SSOSubject, begun)
+		if err != nil {
+			return err
+		}
+		if removed {
+			return ErrSSOSessionEnded
+		}
+		demoted, err := u.store.directoryTook(ctx, tx, directoryDemoted, user.SSOSubject, begun)
+		if demoted {
+			user.Role = RoleViewer
+		}
+		return err
+	})
+}
+
+// createUser inserts user; check, when not nil, runs first under the lock ApplyDirectory takes.
+func (u *userStore) createUser(ctx context.Context, user *User, check func(*sql.Tx) error) error {
 	if !validRole(user.Role) {
 		return ErrInvalidRole
 	}
@@ -143,12 +179,17 @@ INSERT INTO users (
 	}
 	defer tx.Rollback()
 	// Refuse a case variant of a taken name even where existing duplicates keep the
-	// case-insensitive unique index from being created.
+	// case-insensitive unique index from being created, and a second account of one SSO subject.
 	if err := u.lockUsernames(ctx, tx); err != nil {
 		return err
 	}
+	if check != nil {
+		if err := check(tx); err != nil {
+			return err
+		}
+	}
 	var taken int
-	if err := tx.QueryRowContext(ctx, u.store.rebind(`SELECT COUNT(1) FROM users WHERE LOWER(username) = LOWER(?)`), user.Username).Scan(&taken); err != nil {
+	if err := tx.QueryRowContext(ctx, u.store.rebind(`SELECT COUNT(1) FROM users WHERE LOWER(username) = LOWER(?) OR (sso_subject <> '' AND sso_provider = ? AND sso_subject = ?)`), user.Username, user.SSOProvider, user.SSOSubject).Scan(&taken); err != nil {
 		return err
 	}
 	if taken > 0 {
@@ -359,7 +400,7 @@ WHERE id = ? AND (username = ? OR NOT EXISTS (
 	return tx.Commit()
 }
 
-func (u *userStore) ChangeRole(ctx context.Context, userID, from, to string) error {
+func (u *userStore) ChangeRole(ctx context.Context, userID, from, to string, begun time.Time) error {
 	if !validRole(to) {
 		return ErrInvalidRole
 	}
@@ -368,6 +409,24 @@ func (u *userStore) ChangeRole(ctx context.Context, userID, from, to string) err
 		return err
 	}
 	defer tx.Rollback()
+	if to == RoleAdmin {
+		// The lock ApplyDirectory takes: a delivery that changes no row still orders with this.
+		if err := u.lockUsernames(ctx, tx); err != nil {
+			return err
+		}
+		if err := u.store.checkLogin(ctx, tx, begun); err != nil {
+			return err
+		}
+		subject, err := u.store.kySignOnSubject(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if withdrawn, err := u.store.directoryTook(ctx, tx, directoryDemoted, subject, begun); err != nil {
+			return err
+		} else if withdrawn {
+			return ErrRoleWithdrawn
+		}
+	}
 	res, err := tx.ExecContext(ctx, u.store.rebind(`UPDATE users SET role = ?, updated_at = ? WHERE id = ? AND role = ? AND status = 'active'`), to, time.Now().UTC(), userID, from)
 	if err != nil {
 		return err
@@ -520,6 +579,22 @@ func (s *sessionStore) CreateSession(ctx context.Context, sess *Session, expecte
 		if sess.StepUpAt != nil {
 			stepUp = sql.NullTime{Time: sess.StepUpAt.UTC(), Valid: true}
 		}
+		// The account may have been deactivated and assigned again since the sign-in began. A
+		// removal writes the row the guard above locked, so it is either seen here or sees this.
+		if sess.Begun != nil {
+			if err := s.store.checkLogin(ctx, tx, *sess.Begun); err != nil {
+				return nil, err
+			}
+			subject, err := s.store.kySignOnSubject(ctx, tx, sess.UserID)
+			if err != nil {
+				return nil, err
+			}
+			if removed, err := s.store.directoryTook(ctx, tx, directoryRemoved, subject, *sess.Begun); err != nil {
+				return nil, err
+			} else if removed {
+				return nil, ErrSSOSessionEnded
+			}
+		}
 		_, err := tx.ExecContext(ctx, s.store.rebind(`INSERT INTO sessions (token_hash, user_id, user_agent, ip_address, created_at, expires_at, sso_sid, step_up_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), sess.TokenHash, sess.UserID, sess.UserAgent, sess.IPAddress, sess.CreatedAt, sess.ExpiresAt, sess.SSOSID, stepUp)
 		return nil, err
 	})
@@ -556,13 +631,19 @@ func (s *sessionStore) EndSSOSession(ctx context.Context, sid string, fenceUntil
 	return err
 }
 
+// fenceSubject refuses the subject's logins issued before cutoff until fenceUntil. It is keyed by
+// subject, not user, so it also stops a first login that is still provisioning.
+func (s *SQLStore) fenceSubject(ctx context.Context, q dbtx, provider, subject string, cutoff, fenceUntil time.Time) error {
+	_, err := q.ExecContext(ctx, s.rebind(`INSERT INTO sso_subject_logouts (provider, subject, cutoff, expires_at) VALUES (?, ?, ?, ?)
+ON CONFLICT (provider, subject) DO UPDATE SET cutoff = excluded.cutoff, expires_at = excluded.expires_at WHERE sso_subject_logouts.cutoff < excluded.cutoff`), provider, subject, cutoff.UTC(), fenceUntil.UTC())
+	return err
+}
+
 func (s *sessionStore) EndSSOSubject(ctx context.Context, provider, subject string, cutoff, fenceUntil time.Time) error {
-	if _, err := s.store.db.ExecContext(ctx, s.store.rebind(`DELETE FROM sso_subject_logouts WHERE expires_at <= ?`), time.Now().UTC()); err != nil {
+	if _, err := s.store.db.ExecContext(ctx, s.store.rebind(`DELETE FROM sso_subject_logouts WHERE provider = ? AND expires_at <= ?`), provider, time.Now().UTC()); err != nil {
 		return err
 	}
-	// Keyed by subject, not user, so it also fences a first login that is still provisioning.
-	if _, err := s.store.db.ExecContext(ctx, s.store.rebind(`INSERT INTO sso_subject_logouts (provider, subject, cutoff, expires_at) VALUES (?, ?, ?, ?)
-ON CONFLICT (provider, subject) DO UPDATE SET cutoff = excluded.cutoff, expires_at = excluded.expires_at WHERE sso_subject_logouts.cutoff < excluded.cutoff`), provider, subject, cutoff.UTC(), fenceUntil.UTC()); err != nil {
+	if err := s.store.fenceSubject(ctx, s.store.db, provider, subject, cutoff, fenceUntil); err != nil {
 		return err
 	}
 	_, err := s.store.db.ExecContext(ctx, s.store.rebind(`DELETE FROM sessions WHERE created_at < ? AND user_id IN (SELECT id FROM users WHERE sso_provider = ? AND sso_subject = ?)`), cutoff.UTC(), provider, subject)
