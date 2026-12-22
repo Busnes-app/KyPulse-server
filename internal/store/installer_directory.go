@@ -29,6 +29,9 @@ type directoryFence struct {
 // revision. The sender keeps the event and an operator resolves it.
 var ErrDirectoryRefused = errors.New("directory update refused")
 
+// directoryRowsAffected reads the users update's count; a test replaces it to make the read fail.
+var directoryRowsAffected = sql.Result.RowsAffected
+
 // ApplyInstallerDirectory sets an installer-owned identity's availability. Unavailable
 // (unassigned, deactivated, deleted, or an owned admin without the admin role) ends its
 // sessions and pending MFA challenges. It never changes a role, so a delivery cannot escalate.
@@ -103,8 +106,14 @@ func (s *SQLStore) ApplyInstallerDirectory(ctx context.Context, u DirectoryUpdat
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return errors.Join(ErrDirectoryRefused, err)
+	// A count the driver could not read says nothing about the row: the error stays temporary
+	// (the sender retries) and only a count that was read and is not 1 is a refusal.
+	n, err := directoryRowsAffected(res)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrDirectoryRefused
 	}
 	if !available {
 		for _, q := range []string{`DELETE FROM sessions WHERE user_id=?`, `DELETE FROM mfa_challenges WHERE user_id=?`} {

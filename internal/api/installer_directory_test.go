@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/Busnes-app/kypulse-server/internal/api"
 	"github.com/Busnes-app/kypulse-server/internal/auth"
 	"github.com/Busnes-app/kypulse-server/internal/config"
+	"github.com/Busnes-app/kypulse-server/internal/store"
 )
 
 // KyIdentity's suiteWebhook signs with syncauth v1 and posts a SCIM user; both the suite
@@ -137,7 +139,29 @@ func TestInstallerDirectorySyncAuthRevokesAndRestores(t *testing.T) {
 	if code := deliver(suite, key, "user.updated", "foreign-sub", 1, false, ""); code != 422 {
 		t.Fatal("foreign identity", code)
 	}
+
+	// A store error that is not a refusal (as when the update's row count cannot be read) is a
+	// temporary 503 that changes nothing; the same delivery then applies.
+	daily = login("daily-sub")
+	api.SetStoreForTest(srv, unavailableDirectory{st})
+	if code := deliver(suite, key, "user.deactivated", "daily-sub", 3, false, ""); code != 503 {
+		t.Fatal("store error during a deactivation", code)
+	}
+	api.SetStoreForTest(srv, st)
+	if u, _ := st.Users().GetUserBySSO(ctx, "kysignon", "daily-sub"); u.Status != "active" || daily() != 200 {
+		t.Fatal("a delivery answered 503 changed the account", u.Status)
+	}
+	if code := deliver(suite, key, "user.deactivated", "daily-sub", 3, false, ""); code != 204 || daily() != 401 {
+		t.Fatal("the retried deactivation", code)
+	}
 	if _, err := st.Audit().VerifyChain(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// unavailableDirectory fails every directory delivery with an error that is not a refusal.
+type unavailableDirectory struct{ store.Store }
+
+func (unavailableDirectory) ApplyInstallerDirectory(context.Context, store.DirectoryUpdate) error {
+	return errors.New("row count unavailable")
 }

@@ -4,12 +4,10 @@
 Provides unified Single Sign-On federation for KySignOn, Generic OpenID Connect (Google, Microsoft Entra ID, Okta, Keycloak), and SAML 2.0 Service Provider (SP).
 
 ## Ownership
-Owns the application adapters around OAuth/OIDC login, KySignOn HMAC-SHA256 signed directory sync webhooks, and SAML metadata publication.
+Owns the application adapters around OAuth/OIDC login, back-channel logout and SAML metadata publication. Directory deliveries are not this package's: KyIdentity's syncauth v1 suite directory is the API's installer directory route.
 
 ## Local Contracts
-- `KySignOnClient.HandleSyncWebhook` refuses signing keys below
-  `crypto.MinHMACKeyBytes` and verifies signatures before modifying local user state.
-- A `v1=` signature on `/api/sso/kysignon/sync` is a KyIdentity syncauth delivery and is handled by the API's installer directory route, not this client.
+- The pre-release KySignOn directory webhook (hex HMAC of a flat body, no revision) is retired; no released KyIdentity (0.4.0 and later) sends it. Do not reintroduce a directory handler here.
 - PKCE with `S256` is enforced on all OAuth/OIDC authorization requests.
 - ID tokens require provider signature, issuer, audience, expiry, and one-time nonce verification before claims are trusted.
 - The private JWKS transport bounds input, refuses redirects and checks every
@@ -21,16 +19,12 @@ Owns the application adapters around OAuth/OIDC login, KySignOn HMAC-SHA256 sign
   roots; `docs/STRONG-CRYPTO.md` owns process/edge configuration and migration.
 - OAuth discovery, authorization URLs, PKCE parameters, code exchange, and token verification are delegated to `golang.org/x/oauth2` and `coreos/go-oidc`; application code only maps verified claims.
 - SAML assertion parsing is not implemented locally; metadata XML uses `encoding/xml` and no ACS route is exposed until a maintained SAML service-provider library is configured.
-- Directory webhook timestamps are accepted only within five minutes; status or role changes revoke the user's sessions. The payload has no event ID, so a SHA-256 of the signed body is remembered until its timestamp window ends and a repeat is refused; a delivery that fails to apply is forgotten so the provider can retry. The set is in-memory and bounded; when full of live entries it refuses rather than forgets. Deliveries apply one at a time; one older (by `timestamp`) than the newest recorded for the same subject (`UserStore.AdvanceSyncOrder`, table `sso_sync_order`, which survives restarts and forgets entries older than the window) is acknowledged without change, so a delayed update cannot undo a later demotion or deactivation. Same-second deliveries apply in arrival order. Only `store.ErrNotFound` counts as an absent user on deactivation or deletion; any other lookup error fails the delivery so it is retried.
 - `VerifyLogoutToken` (`backchannel.go`) reuses the ID-token verifier, then requires
   `iat`, `sub` or `sid`, the back-channel logout event as a JSON object and no `nonce`;
   a present `typ` must be `logout+jwt`. Every failure is `ErrInvalidLogoutToken`.
   `IdentityClaims.SessionID` and `IssuedAt` carry the ID token `sid` and `iat` so sessions can be ended by them.
   Only KySignOn has a login route, so `sid` values come from one issuer.
 - Provider-asserted roles pass through `RoleFor`: exactly `admin` grants admin, everything else is a viewer.
-- A legacy sync delivery for an installer-owned identity (`store.InstallerUserKey`) only ends
-  access: deactivation, deletion or a non-active status make it inactive; anything else is
-  acknowledged without change.
 - `BuildStepUpAuthURL` adds `max_age=0` and `prompt=login`; `IdentityClaims.AuthTime` is the
   ID token's `auth_time` (zero when absent).
 - KyIdentity is the authority for an SSO user's role: every KySignOn callback applies `IdentityClaims.LocalRole` (`admin` or `kypulse.admin` in KyIdentity's per-app `roles` array means admin, otherwise viewer; without `roles` the legacy `role` through `RoleFor`; with neither the role is left unchanged, never demoted; a `roles` that is not an array of strings fails the sign-in) to an existing user that is not installer-owned (`store.InstallerUserKey`), ends all of that user's sessions before issuing the new one when it changes, and audits `auth.sso_role_changed`. Installer-owned identities keep the role the installer directory gave them (`internal/api/sso_handlers.go`).
