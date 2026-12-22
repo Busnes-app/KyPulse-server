@@ -52,6 +52,11 @@ func LoginWindowsForTest(s *Server) int {
 	return len(s.logins)
 }
 
+// SSOLoginProofForTest is the nonce cookie of a sign-in begun at begun.
+func SSOLoginProofForTest(s *Server, state, nonce string, begun time.Time) string {
+	return s.ssoLoginProof(state, nonce, begun)
+}
+
 // SetLoggerForTest swaps the server's logger, so a test can read its lines.
 func SetLoggerForTest(s *Server, lg *logging.Logger) { s.lg = lg }
 

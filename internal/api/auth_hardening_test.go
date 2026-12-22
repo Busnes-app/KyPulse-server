@@ -318,10 +318,15 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 }
 
 func ssoCallback(srv *api.Server, client *http.Client) *httptest.ResponseRecorder {
+	return ssoCallbackBegun(srv, client, time.Now())
+}
+
+// ssoCallbackBegun is the callback of a sign-in this server began at begun.
+func ssoCallbackBegun(srv *api.Server, client *http.Client, begun time.Time) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("GET", "/api/sso/kysignon/callback?code=c&state=s1", nil)
 	req = req.WithContext(oidc.ClientContext(req.Context(), client))
 	req.AddCookie(&http.Cookie{Name: "ky_pkce_s1", Value: "verifier-verifier-verifier-verifier-verifier"})
-	req.AddCookie(&http.Cookie{Name: "ky_nonce_s1", Value: "n1"})
+	req.AddCookie(&http.Cookie{Name: "ky_nonce_s1", Value: api.SSOLoginProofForTest(srv, "s1", "n1", begun)})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	return w

@@ -54,7 +54,7 @@ Accounts a KyIdentity sign-in created follow the same deliveries, matched by sub
 subject has [one account](RUNNING.md)). They differ in one point: an
 administrator who loses the role becomes a viewer and is signed out, instead of inactive. A
 delivery never grants administrator; the next sign-in does. The removal of a person KyPulse has no
-account for is acknowledged (204), and a login KyIdentity issued before it is refused. The
+account for is acknowledged (204). The
 assignment of such a person is acknowledged when sign-in creates accounts
 (`KYPULSE_SSO_AUTO_PROVISION`) and refused (422) when it does not, because they could not sign in.
 Deliveries reach these accounts only if KyIdentity has a connector for KyPulse, signing with
@@ -63,6 +63,17 @@ Deliveries reach these accounts only if KyIdentity has a connector for KyPulse, 
 The signing secret identifies the pairing. KyIdentity makes a new one each time KyPulse is paired;
 set it here and restart. From then on the new pairing counts its own revisions from 1, and
 deliveries of the earlier pairing fail the signature check (401).
+
+A sign-in that is under way when a delivery arrives does not bring back what it took. After a
+removal it is refused (401), even if the person has been assigned again meanwhile; after a
+delivery without the administrator role it signs in as a viewer. The person signs in again to get
+what KyIdentity says now. A sign-in must be finished within five minutes.
+
+KyPulse 0.6.1 and earlier keep one revision per installer-owned identity, whatever the pairing.
+Such a version may run beside this one during an update: both read and write that revision, so
+neither applies a delivery older than the other's. If KyPulse is paired again within ten minutes
+of the last delivery an earlier version applied, the new pairing's deliveries to these identities
+are answered 503 until then, and KyIdentity repeats them.
 
 The pre-release KySignOn format (`hex(HMAC-SHA256(body))` in
 `X-KySignOn-Signature`, no revision) is retired: `/api/sso/kysignon/sync` answers it 410

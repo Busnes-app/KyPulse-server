@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/Busnes-app/kypulse-server/internal/api"
 	"github.com/Busnes-app/kypulse-server/internal/config"
 	"github.com/Busnes-app/kypulse-server/internal/store"
+	"github.com/coreos/go-oidc/v3/oidc"
 )
 
 const directorySecret = "directory-fixture-secret-32bytes"
@@ -59,6 +61,12 @@ func deliverAs(t *testing.T, srv *api.Server, secret, event, sub string, rev int
 	return w.Code
 }
 
+// laterLogin is a sign-in KyIdentity vouched for after everything delivered so far: iat has whole
+// seconds, so one from a delivery's own second counts as before it.
+func laterLogin(srv *api.Server, idp *fakeIdP, sub, sid string) *httptest.ResponseRecorder {
+	return ssoLoginAt(srv, idp, sub, sid, time.Now().Add(time.Second))
+}
+
 const (
 	pulseAdmin = `[{"value":"kypulse.admin"}]`
 	noRoles    = `[]`
@@ -98,13 +106,13 @@ func TestDirectoryOffboardsSignInAccounts(t *testing.T) {
 		t.Fatalf("admin loss not applied at once: %s %s", u.Role, u.Status)
 	}
 	idp.role = "viewer"
-	session = sessionCookie(t, ssoLogin(srv, idp, "alice", "sid-2"))
+	session = sessionCookie(t, laterLogin(srv, idp, "alice", "sid-2"))
 	apply("user.updated", 4, true, pulseAdmin, 204)
 	if u := account(); u.Role != store.RoleViewer || !signedIn(srv, session) {
 		t.Fatalf("a delivery granted admin: %s", u.Role)
 	}
 	idp.role = "admin"
-	session = sessionCookie(t, ssoLogin(srv, idp, "alice", "sid-3"))
+	session = sessionCookie(t, laterLogin(srv, idp, "alice", "sid-3"))
 	if account().Role != store.RoleAdmin {
 		t.Fatal("the next sign-in did not grant admin")
 	}
@@ -125,7 +133,7 @@ func TestDirectoryOffboardsSignInAccounts(t *testing.T) {
 			t.Fatal("a refused delivery restored access")
 		}
 		apply("user.updated", rev+1, true, pulseAdmin, 204)
-		session = sessionCookie(t, ssoLogin(srv, idp, "alice", fmt.Sprintf("sid-on-%d", i)))
+		session = sessionCookie(t, laterLogin(srv, idp, "alice", fmt.Sprintf("sid-on-%d", i)))
 		if !signedIn(srv, session) {
 			t.Fatalf("no sign-in after the return from %s", event)
 		}
@@ -145,8 +153,12 @@ func TestDirectoryRemovalWithoutAnAccount(t *testing.T) {
 	if code := deliver("user.updated", "bob", 2, false, noRoles); code != 204 {
 		t.Fatal("removal of a person who never signed in", code)
 	}
-	if w := ssoLogin(srv, idp, "bob", "sid-1"); w.Code != http.StatusUnauthorized {
+	idp.sub, idp.sid, idp.iat = "bob", "sid-1", time.Now().Add(30*time.Second) // a clock ahead
+	if w := ssoCallbackBegun(srv, idp.Client(), time.Now().Add(-time.Second)); w.Code != http.StatusUnauthorized {
 		t.Fatal("a login from before the removal", w.Code)
+	}
+	if _, err := st.Users().GetUserBySSO(context.Background(), "kysignon", "bob"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("a login from before the removal created an account", err)
 	}
 	if code := deliver("user.updated", "carol", 7, true, noRoles); code != 204 {
 		t.Fatal(code)
@@ -217,4 +229,146 @@ func TestDirectoryPairingStartsItsOwnRevisions(t *testing.T) {
 	restartWith(directorySecret)
 	check("stale revision of the old pairing", directorySecret, "user.deactivated", 39, false, 422, true)
 	check("next revision of the old pairing", directorySecret, "user.deactivated", 41, false, 204, false)
+}
+
+// heldUsers runs before and after around the callback's account read, which follows the token
+// exchange: whatever they deliver lands on a sign-in under way.
+type heldUsers struct {
+	store.UserStore
+	before, after func()
+}
+
+func (h heldUsers) GetUserBySSO(ctx context.Context, provider, subject string) (*store.User, error) {
+	h.before()
+	u, err := h.UserStore.GetUserBySSO(ctx, provider, subject)
+	h.after()
+	return u, err
+}
+
+type heldStore struct {
+	store.Store
+	users heldUsers
+}
+
+func (h heldStore) Users() store.UserStore { return h.users }
+
+// A sign-in that holds its token when a delivery takes the role or the access away does not bring
+// it back, wherever the delivery lands between the exchange and the session, and whatever the
+// provider's clock says.
+func TestDirectoryOutranksASignInUnderWay(t *testing.T) {
+	srv, st, idp, deliver := offboardingServer(t)
+	ctx := context.Background()
+	nothing := func() {}
+	n := 0
+	for _, tc := range []struct {
+		name string
+		// local is the account's role before; "" for none. signIn delivers what the hook does.
+		local   string
+		deliver func(t *testing.T, sub string)
+		code    int
+		role    string // afterwards; "" for no account
+	}{
+		{"viewer, admin withdrawn", store.RoleViewer, func(t *testing.T, sub string) {
+			if code := deliver("user.updated", sub, 5, true, noRoles); code != 204 {
+				t.Fatal(code)
+			}
+		}, http.StatusFound, store.RoleViewer},
+		{"admin, admin withdrawn", store.RoleAdmin, func(t *testing.T, sub string) {
+			if code := deliver("user.updated", sub, 5, true, noRoles); code != 204 {
+				t.Fatal(code)
+			}
+		}, http.StatusFound, store.RoleViewer},
+		{"no account, admin withdrawn", "", func(t *testing.T, sub string) {
+			if code := deliver("user.updated", sub, 5, true, noRoles); code != 204 {
+				t.Fatal(code)
+			}
+		}, http.StatusFound, store.RoleViewer},
+		{"viewer, removed and assigned again", store.RoleViewer, func(t *testing.T, sub string) {
+			if a, b := deliver("user.deactivated", sub, 5, false, noRoles), deliver("user.updated", sub, 6, true, pulseAdmin); a != 204 || b != 204 {
+				t.Fatal(a, b)
+			}
+		}, http.StatusUnauthorized, store.RoleViewer},
+		{"admin, removed and assigned again", store.RoleAdmin, func(t *testing.T, sub string) {
+			if a, b := deliver("user.deactivated", sub, 5, false, ""), deliver("user.updated", sub, 6, true, pulseAdmin); a != 204 || b != 204 {
+				t.Fatal(a, b)
+			}
+		}, http.StatusUnauthorized, store.RoleAdmin},
+		{"no account, removed and assigned again", "", func(t *testing.T, sub string) {
+			if a, b := deliver("user.deactivated", sub, 5, false, noRoles), deliver("user.updated", sub, 6, true, pulseAdmin); a != 204 || b != 204 {
+				t.Fatal(a, b)
+			}
+		}, http.StatusUnauthorized, ""},
+	} {
+		for _, where := range []string{"before the read", "after the read"} {
+			t.Run(tc.name+", "+where, func(t *testing.T) {
+				n++
+				sub := fmt.Sprintf("held-%d", n)
+				if tc.local != "" {
+					if err := st.Users().CreateUser(ctx, &store.User{ID: "usr_" + sub, Username: sub, Role: tc.local, Status: "active", SSOProvider: "kysignon", SSOSubject: sub}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				hook := func() { api.SetStoreForTest(srv, st); tc.deliver(t, sub) }
+				h := heldUsers{st.Users(), hook, nothing}
+				if where == "after the read" {
+					h.before, h.after = nothing, hook
+				}
+				api.SetStoreForTest(srv, heldStore{st, h})
+				defer api.SetStoreForTest(srv, st)
+				idp.role = "admin"
+				w := ssoLoginAt(srv, idp, sub, "sid-"+sub, time.Now().Add(30*time.Second))
+				if w.Code != tc.code || hasSession(w) != (tc.code == http.StatusFound) {
+					t.Fatalf("the sign-in under way: %d %s", w.Code, w.Body)
+				}
+				u, err := st.Users().GetUserBySSO(ctx, "kysignon", sub)
+				if tc.role == "" && !errors.Is(err, store.ErrNotFound) || tc.role != "" && (err != nil || u.Role != tc.role || u.Status != "active") {
+					t.Fatalf("the account: %+v %v, want role %q", u, err, tc.role)
+				}
+				if tc.code == http.StatusFound && !signedIn(srv, sessionCookie(t, w)) {
+					t.Fatal("the sign-in has no session")
+				}
+				// A sign-in begun and vouched for afterwards gets what KyIdentity says.
+				if w := laterLogin(srv, idp, sub, "sid-later-"+sub); w.Code != http.StatusFound {
+					t.Fatalf("a later sign-in: %d %s", w.Code, w.Body)
+				}
+				if u, err := st.Users().GetUserBySSO(ctx, "kysignon", sub); err != nil || u.Role != store.RoleAdmin {
+					t.Fatalf("a later sign-in did not grant administrator: %+v %v", u, err)
+				}
+			})
+		}
+	}
+}
+
+// The browser holds the start of its sign-in, so a moved, unsigned, foreign or old one is refused.
+func TestSSOLoginStartIsSigned(t *testing.T) {
+	srv, st, idp, _ := offboardingServer(t)
+	idp.sub, idp.sid = "alice", "sid-1"
+	try := func(value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/sso/kysignon/callback?code=c&state=s1", nil)
+		req = req.WithContext(oidc.ClientContext(req.Context(), idp.Client()))
+		req.AddCookie(&http.Cookie{Name: "ky_pkce_s1", Value: "verifier-verifier-verifier-verifier-verifier"})
+		req.AddCookie(&http.Cookie{Name: "ky_nonce_s1", Value: value})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+	good := api.SSOLoginProofForTest(srv, "s1", "n1", time.Now())
+	parts := strings.Split(good, ".")
+	for name, value := range map[string]string{
+		"moved":              parts[0] + "." + fmt.Sprint(time.Now().Add(time.Minute).UnixMicro()) + "." + parts[2],
+		"unsigned":           "n1",
+		"empty":              "",
+		"of another sign-in": api.SSOLoginProofForTest(srv, "s2", "n1", time.Now()),
+		"too old":            api.SSOLoginProofForTest(srv, "s1", "n1", time.Now().Add(-5*time.Minute)),
+	} {
+		if w := try(value); w.Code != http.StatusBadRequest || hasSession(w) {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if _, err := st.Users().GetUserBySSO(context.Background(), "kysignon", "alice"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("a refused sign-in created an account", err)
+	}
+	if w := try(good); !hasSession(w) {
+		t.Fatalf("the unchanged sign-in: %d %s", w.Code, w.Body)
+	}
 }

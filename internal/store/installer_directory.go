@@ -24,10 +24,17 @@ type DirectoryUpdate struct {
 	Assigned, Admin, RolesSent, Provisions  bool
 }
 
+// directoryFence is the last delivery applied. Pairing is set only in the copy released versions
+// read (releasedFence); a row one of them wrote names none.
 type directoryFence struct {
 	Revision uint64 `json:"revision"`
 	Digest   string `json:"digest"`
+	Pairing  string `json:"pairing,omitempty"`
 }
+
+// errDirectoryUnsettled is temporary: a released version wrote its fence row so recently that this
+// delivery may be older than the one it applied. The sender retries, and nothing was changed.
+var errDirectoryUnsettled = errors.New("a directory delivery of another version was applied just now")
 
 // ErrDirectoryRefused covers a conflicting installer identity, a person no sign-in could create,
 // an unsupported event or a stale/conflicting revision. The sender keeps the event and an
@@ -37,12 +44,10 @@ var ErrDirectoryRefused = errors.New("directory update refused")
 // directoryRowsAffected reads the users update's count; a test replaces it to make the read fail.
 var directoryRowsAffected = sql.Result.RowsAffected
 
-// directoryLoginFence is how long a removal refuses logins of a person without an account, and
-// directoryClockLeeway how far KyIdentity's clock may be ahead when it stamped such a login.
-const (
-	directoryLoginFence  = 10 * time.Minute
-	directoryClockLeeway = time.Minute
-)
+// directoryUnsettled is how long a fence row that names no pairing counts. A delivery overtaken by
+// the one that wrote it is received within twice the five minutes its signature is valid for,
+// whatever the sender's clock; after that the row can only stop a connector paired again.
+const directoryUnsettled = 10 * time.Minute
 
 type directoryAccount struct{ id, role, status string }
 
@@ -52,7 +57,9 @@ type directoryAccount struct{ id, role, status string }
 // it active again. An admin the delivery no longer names admin becomes a viewer and is
 // signed out, unless the installer owns the account, whose role never changes. A delivery never
 // grants admin: the next sign-in does. A person without an account needs nothing now, but the
-// revision is kept, and a removal also refuses a login already in flight.
+// revision is kept. A sign-in begun before the delivery never brings back what it took: after a
+// removal it is refused, and after one that names no admin it signs in as a viewer at most
+// (rememberDirectory).
 func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error {
 	switch u.Event {
 	case "user.created", "user.updated", "user.deactivated", "user.deleted":
@@ -98,6 +105,7 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
 	if raw != "" {
 		var last directoryFence
 		if err = json.Unmarshal([]byte(raw), &last); err != nil {
@@ -110,23 +118,35 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 			return nil // a retry of the delivery already applied
 		}
 	}
+	if owned != nil {
+		if applied, err := s.releasedFence(ctx, tx, owned.UserID, u, now); err != nil || applied {
+			return err
+		}
+	}
 	assigned := u.Assigned && u.Event != "user.deactivated" && u.Event != "user.deleted"
-	now := time.Now().UTC()
+	removed := !assigned || owned != nil && owned.Role == RoleAdmin && !u.Admin
 	want := a
 	switch {
 	case a.id == "" && assigned && !u.Provisions:
 		return ErrDirectoryRefused
-	case a.id == "" && !assigned:
-		if err = s.fenceSubject(ctx, tx, "kysignon", u.Subject, now.Add(directoryClockLeeway), now.Add(directoryLoginFence)); err != nil {
-			return err
-		}
 	case a.id == "":
-	case !assigned || owned != nil && owned.Role == RoleAdmin && !u.Admin:
+	case removed:
 		want.status = "inactive"
 	default:
 		want.status = "active"
 		if owned == nil && u.RolesSent && !u.Admin {
 			want.role = RoleViewer
+		}
+	}
+	if removed {
+		if err = s.rememberDirectory(ctx, tx, directoryRemoved, u.Subject, now); err != nil {
+			return err
+		}
+	}
+	// Also when the account is no admin now: a sign-in under way may hold a token that says so.
+	if u.RolesSent && !u.Admin {
+		if err = s.rememberDirectory(ctx, tx, directoryDemoted, u.Subject, now); err != nil {
+			return err
 		}
 	}
 	changed := want != a || owned != nil // an installer-owned identity's every delivery is audited
@@ -135,9 +155,15 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 			return err
 		}
 	}
-	fence, _ := json.Marshal(directoryFence{u.Revision, u.Digest})
-	if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO server_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`), fenceKey, string(fence), now); err != nil {
-		return err
+	fences := map[string]directoryFence{fenceKey: {Revision: u.Revision, Digest: u.Digest}}
+	if owned != nil {
+		fences[releasedFenceKey(owned.UserID)] = directoryFence{u.Revision, u.Digest, u.Pairing}
+	}
+	for key, fence := range fences {
+		raw, _ := json.Marshal(fence)
+		if _, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO server_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`), key, string(raw), now); err != nil {
+			return err
+		}
 	}
 	if !changed {
 		return tx.Commit()
@@ -160,6 +186,40 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 	}
 	committed = true
 	return nil
+}
+
+// releasedFenceKey is the one fence row of an installer-owned identity in versions up to 0.6.1.
+func releasedFenceKey(userID string) string { return "installer.directory." + userID }
+
+// releasedFence compares u with the fence row of versions up to 0.6.1, which may still run beside
+// this one during an update; ApplyDirectory keeps writing it so they refuse what is older. A row
+// that names a pairing is a copy of a fence already compared, or of an earlier pairing and
+// starts again. One that names none was written by such a version: a newer revision applies, the
+// same delivery is done, and an older one is temporary until the row is directoryUnsettled old.
+// Remove it, and its writes, in the release after this one.
+func (s *SQLStore) releasedFence(ctx context.Context, tx *sql.Tx, userID string, u DirectoryUpdate, now time.Time) (applied bool, err error) {
+	var raw string
+	var written time.Time
+	err = tx.QueryRowContext(ctx, s.rebind(`SELECT value,updated_at FROM server_settings WHERE key=?`), releasedFenceKey(userID)).Scan(&raw, &written)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var last directoryFence
+	if err = json.Unmarshal([]byte(raw), &last); err != nil {
+		return false, err
+	}
+	switch {
+	case last.Pairing != "" || u.Revision > last.Revision:
+		return false, nil
+	case u.Revision == last.Revision && u.Digest == last.Digest:
+		return true, nil
+	case now.Sub(written) < directoryUnsettled:
+		return false, errDirectoryUnsettled
+	}
+	return false, nil
 }
 
 // directorySetting reads one setting on tx, "" when it is absent.
