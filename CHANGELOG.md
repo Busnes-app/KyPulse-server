@@ -2,6 +2,8 @@
 
 ## 0.6.1 — pending
 
+- **PostgreSQL: a stalled connection attempt no longer stalls the server for minutes.** Each attempt now gives up after 5 seconds unless `KYPULSE_DB_DSN` sets a non-zero `connect_timeout`. Before, one attempt that a database or router accepted and never answered held every request waiting for a connection until TCP gave up, about two minutes. A server slower than 5 seconds to accept a connection now fails that attempt; set `connect_timeout` (seconds) in the DSN to allow longer. SQLite installs are unaffected.
+
 - **The image is distroless** (`gcr.io/distroless/static-debian12`). It has no shell, `cat`,
   `rm` or `wget`, so `docker compose exec app sh` (or `cat`) no longer works: read the first
   admin password with `docker cp kypulse:/app/data/initial-admin-password - | tar -xO`
