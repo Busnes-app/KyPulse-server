@@ -91,7 +91,11 @@ publishes on loopback by default; TLS is the reverse proxy's job.
   link-local targets stay refused even when plain HTTP is allowed. Cookies are `Secure` by default
   in production or behind an `https://` app URL. A key of the wrong length is a startup error.
 - **Complete mediation.** The session is looked up and the account's status checked on every
-  request; an inactive account's session is deleted when it is presented.
+  request; an inactive account's session is deleted when it is presented. A lookup the store
+  cannot answer fails closed with 503 and never runs the handler; only a missing or expired
+  session reads as signed out (`auth.SignedOut`, `TestFailedSessionLookupIsUnavailableNotSignedOut`).
+  Sign-out ends every session the request presents in one statement before clearing cookies,
+  or ends none and answers 503 (`TestSignOutEndsEverySessionItPresents`).
 - **Economy of mechanism.** One outbound client, one client-address helper, one audit writer.
   Password hashing, the audit chain and the sealing primitive come from the suite's shared
   `ky-primitives` module instead of being reimplemented here.
