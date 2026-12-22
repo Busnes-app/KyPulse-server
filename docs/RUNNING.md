@@ -66,7 +66,8 @@ to the volume.
 Stop every running KyPulse instance on the database before you start the new version; do not
 update them one after the other. The old and the new version record the last directory change
 from KyIdentity in different places, so side by side one could give back access the other took
-away. The first start of the new version takes the old record over.
+away. The first start of the new version takes the old record over and remembers which pairing with
+KyIdentity it belongs to, so pair KyPulse again only after that first start.
 
 If an older instance is still running, the new version answers that person's directory changes
 503 and logs `directory_older_version_running`. KyIdentity repeats them. Stop the older instance and

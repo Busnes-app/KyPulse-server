@@ -186,6 +186,42 @@ func TestDirectoryFenceOfAnEarlierVersionIsAdopted(t *testing.T) {
 			t.Fatal("the removal after the restart")
 		}
 	})
+	// The older instance keeps the secret it started with, so what it writes belongs to the pairing
+	// of the first start: also when this version was paired again in between, and also when that
+	// first start found nothing to take over.
+	for _, before := range []string{"with", "without"} {
+		for _, now := range []string{"one", "two"} {
+			t.Run("an older instance left running, first start "+before+" an old row, now paired as "+now, func(t *testing.T) {
+				in := setup(t)
+				if before == "with" {
+					ok(t, in.released(5, true))
+				}
+				ok(t, in.st.AdoptDirectoryFences(ctx, "one"))
+				removal := uint64(41)
+				if now == "two" {
+					removal = 2 // a new pairing starts at 1
+					ok(t, in.st.AdoptDirectoryFences(ctx, now))
+					ok(t, in.deliver(now, 1, true))
+				}
+				ok(t, in.released(40, true))
+				if err := in.deliver(now, removal, false); !errors.Is(err, store.ErrOlderVersionRunning) || in.status() != "active" {
+					t.Fatalf("the removal beside an older version: %v, %s", err, in.status())
+				}
+				for range 2 { // stopped, and this one restarted
+					ok(t, in.st.AdoptDirectoryFences(ctx, now))
+				}
+				if in.row() != "" {
+					t.Fatal("the earlier version's row is left")
+				}
+				ok(t, in.deliver(now, removal, false))
+				if in.status() != "inactive" {
+					t.Fatal("the repeated removal")
+				}
+				// The row is the floor of the pairing it came from, whichever is in effect.
+				refused(t, in, in.deliver("one", 39, true), "inactive")
+			})
+		}
+	}
 }
 
 // A sign-in and a delivery are dated by the database alone. Here its clock is three minutes behind

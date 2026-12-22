@@ -46,9 +46,10 @@ var directoryRowsAffected = sql.Result.RowsAffected
 type directoryAccount struct{ id, role, status string }
 
 // ApplyDirectory applies one delivery to the KyIdentity account of its subject, in one
-// transaction. Unavailable (unassigned, deactivated, deleted, or an installer-owned admin without
-// the admin role) deactivates it and ends its sessions and pending MFA challenges; assigned makes
-// it active again. An admin the delivery no longer names admin becomes a viewer and is
+// transaction. Unavailable (unassigned, deactivated, deleted, or an installer-owned admin whose
+// roles no longer name admin) deactivates it and ends its sessions and pending MFA challenges;
+// assigned makes it active again. An assigned installer-owned admin without roles in the body stays
+// as it is, active or inactive. An admin the delivery no longer names admin becomes a viewer and is
 // signed out, unless the installer owns the account, whose role never changes. A delivery never
 // grants admin: the next sign-in does. A person without an account needs nothing now, but the
 // revision is kept, and a removal is too: no sign-in creates one until a delivery assigns the
@@ -122,12 +123,16 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 		return err
 	}
 	assigned := u.Assigned && u.Event != "user.deactivated" && u.Event != "user.deleted"
-	removed := !assigned || owned != nil && owned.Role == RoleAdmin && !u.Admin
+	ownedAdmin := owned != nil && owned.Role == RoleAdmin
+	removed := !assigned || ownedAdmin && u.RolesSent && !u.Admin
+	// Without roles the body does not say whether the installer's admin is still one. Their status
+	// is that answer, so it stays: neither a removal nor the end of one.
+	unsaid := !removed && ownedAdmin && !u.Admin
 	want := a
 	switch {
 	case a.id == "" && assigned && !u.Provisions:
 		return ErrDirectoryRefused
-	case a.id == "":
+	case a.id == "", unsaid:
 	case removed:
 		want.status = "inactive"
 	default:
@@ -136,8 +141,10 @@ func (s *SQLStore) ApplyDirectory(ctx context.Context, u DirectoryUpdate) error 
 			want.role = RoleViewer
 		}
 	}
-	if err = s.setDirectoryRemoved(ctx, tx, u.Subject, removed, now); err != nil {
-		return err
+	if !unsaid {
+		if err = s.setDirectoryRemoved(ctx, tx, u.Subject, removed, now); err != nil {
+			return err
+		}
 	}
 	if removed {
 		if err = s.rememberDirectory(ctx, tx, directoryRemoved, u.Subject, now); err != nil {
@@ -194,11 +201,20 @@ func directoryFenceKey(pairing, issuer, subject string) string {
 // had their own.
 func earlierFenceKey(userID string) string { return "installer.directory." + userID }
 
+// earlierPairingKey is the setting that names the pairing the earlier versions' fence rows belong
+// to. It holds DirectoryUpdate.Pairing, which is not the signing secret.
+const earlierPairingKey = "installer.directory-earlier-pairing"
+
 // AdoptDirectoryFences runs at each start, before any delivery, and takes over the fence rows of an
-// earlier version: each becomes the floor of pairing, the one in effect now, unless that pairing is
+// earlier version: each becomes the floor of the pairing it belongs to, unless that pairing is
 // already past it, and the old row is deleted. Afterwards it finds nothing, so a row that appears
-// later was written by an older instance still running (ErrOlderVersionRunning). Instances starting
-// together take the lock in turn.
+// later was written by an older instance still running (ErrOlderVersionRunning).
+//
+// The rows name no pairing. The first start records pairing, the one in effect then, whether or not
+// it finds rows, and every later row is given to that one: an older instance left running still has
+// its secret, also when this version has been paired again since. Given to the new pairing, whose
+// revisions start at 1, the row would refuse its removals. Instances starting together take the
+// lock in turn.
 func (s *SQLStore) AdoptDirectoryFences(ctx context.Context, pairing string) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
@@ -218,6 +234,15 @@ func (s *SQLStore) AdoptDirectoryFences(ctx context.Context, pairing string) err
 	// SQLite has no such lock: this write takes the database's before the first read, so a second
 	// instance waits here instead of failing on a snapshot gone stale.
 	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE server_settings SET key=key WHERE key=?`), InstallerConfigKey); err != nil {
+		return err
+	}
+	recorded, err := s.directorySetting(ctx, tx, earlierPairingKey)
+	if err != nil {
+		return err
+	}
+	if recorded != "" {
+		pairing = recorded
+	} else if err := s.putDirectorySetting(ctx, tx, earlierPairingKey, pairing, time.Now().UTC()); err != nil {
 		return err
 	}
 	owned, err := s.users.installerAccounts(ctx, tx)

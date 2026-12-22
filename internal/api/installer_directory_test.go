@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,6 +137,62 @@ func TestInstallerDirectorySyncAuthRevokesAndRestores(t *testing.T) {
 	if code := owner(); code != 401 {
 		t.Fatal("admin without the admin role kept its session", code)
 	}
+	// A body without roles, or with null, does not say whether they are still an administrator: the
+	// status stays, whichever it is, and only the role or its absence from a list decides.
+	ownerIs := func(step, status string, removed bool) {
+		t.Helper()
+		u, err := st.Users().GetUserBySSO(ctx, "kysignon", "owner-sub")
+		if err != nil || u.Status != status || u.Role != "admin" {
+			t.Fatalf("%s: %+v %v, want %s", step, u, err, status)
+		}
+		settings, err := st.Settings().GetAllSettings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marked := false
+		for k := range settings {
+			marked = marked || strings.HasPrefix(k, "installer.directory-removed.")
+		}
+		if marked != removed {
+			t.Fatalf("%s: removal recorded %v, want %v", step, marked, removed)
+		}
+	}
+	rev := 2
+	silent := func(step string) {
+		t.Helper()
+		for _, roles := range []string{"", "null"} {
+			rev++
+			if code := deliverAs(t, srv, string(key), "user.updated", "owner-sub", rev, true, roles); code != 204 {
+				t.Fatal(step, code)
+			}
+		}
+	}
+	named := func(step string) {
+		t.Helper()
+		rev++
+		if code := deliverAs(t, srv, string(key), "user.updated", "owner-sub", rev, true, pulseAdmin); code != 204 {
+			t.Fatal(step, code)
+		}
+		ownerIs(step, "active", false)
+		owner = login("owner-sub")
+	}
+	ownerIs("no administrator role", "inactive", true)
+	silent("no roles after a lost role")
+	ownerIs("no roles after a lost role", "inactive", true)
+	named("administrator again")
+	silent("no roles while active")
+	ownerIs("no roles while active", "active", false)
+	if code := owner(); code != 200 {
+		t.Fatal("a body without roles ended an administrator's session", code)
+	}
+	rev++
+	if code := deliverAs(t, srv, string(key), "user.updated", "owner-sub", rev, false, ""); code != 204 || owner() != 401 {
+		t.Fatal("removal without roles", code)
+	}
+	ownerIs("removal without roles", "inactive", true)
+	silent("no roles after a removal")
+	ownerIs("no roles after a removal", "inactive", true)
+	named("administrator after a removal")
 	// Setup turns account creation at sign-in off, so an assigned person it did not name cannot
 	// sign in and the sender must see that. Their removal has nothing to remove.
 	if code := deliver(suite, key, "user.created", "foreign-sub", 1, true, ""); code != 422 {

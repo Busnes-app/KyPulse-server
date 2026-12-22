@@ -47,7 +47,9 @@ conflicting delivery is refused (422) and a retry of the applied one is a no-op;
 `user.mfa_reset` is acknowledged without change. An identity that is unassigned
 (`active:false`), deactivated, deleted, or an administrator no longer holding `kypulse.admin`
 (or the global `admin` role) becomes inactive, and its sessions and pending MFA challenges end in
-the same transaction. A later assigned revision restores sign-in. The role of an installer-owned
+the same transaction. A later assigned revision restores sign-in; for an administrator only one that
+names that role. A delivery without `roles` does not say whether they still hold it, so it leaves an
+assigned administrator as they are, active or inactive. The role of an installer-owned
 identity never changes through the directory, so a viewer is never promoted.
 
 Accounts a KyIdentity sign-in created follow the same deliveries, matched by subject only (each
