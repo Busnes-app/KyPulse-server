@@ -3,7 +3,7 @@
 
 # Stage 1: Build React PWA Frontend
 # Builders run on the build host and cross-compile, so an arm64 image needs no emulation.
-FROM --platform=$BUILDPLATFORM node:26.14.0-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-builder
 WORKDIR /app/web
 COPY web/package*.json ./
 RUN npm ci
